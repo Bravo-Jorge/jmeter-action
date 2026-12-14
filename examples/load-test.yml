@@ -1,0 +1,97 @@
+# Copy this file to .github/workflows/load-test.yml in a repo that holds your test plans.
+# If you forked or copied the actions, replace Bravo-Jorge/jmeter-action with their new path. Pin a version tag.
+#
+# Click "Run workflow" (Actions tab, or Start a test on the history page)
+# -> JMeter runs on one of your self-hosted runners -> a report is built
+# -> it's added to the history on this repo's GitHub Pages site.
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_plan:
+        description: Test plan (.jmx) in this repo
+        default: tests/example.jmx
+      runner:
+        description: Runner label (runners need self-hosted, linux and this label)
+        default: jmeter
+      workers:
+        description: "Distributed mode: workers as host:port, comma-separated (blank = run on the runner)"
+        default: ""
+      environment:
+        description: Environment label for the history (e.g. staging)
+        default: staging
+      host:
+        description: Host to test (the plan reads it as ${__P(host)})
+        default: staging.example.internal
+      threads:
+        description: Virtual users (per worker in distributed mode)
+        default: "10"
+      ramp_up:
+        description: Ramp-up (seconds)
+        default: "10"
+      duration:
+        description: Test length (seconds)
+        default: "60"
+      max_error_pct:
+        description: Fail above this error rate (%)
+        default: "5"
+      max_p95_ms:
+        description: Fail above this p95 in ms (blank = no limit)
+        default: ""
+      notes:
+        description: Notes for the history table (optional)
+        default: ""
+
+permissions:
+  contents: write   # the report action pushes to the gh-pages branch
+
+jobs:
+  load-test:
+    runs-on: [self-hosted, linux, "${{ inputs.runner }}"]
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the test
+        id: jmeter
+        uses: Bravo-Jorge/jmeter-action/run@v1
+        with:
+          test-plan: ${{ inputs.test_plan }}
+          workers: ${{ inputs.workers }}
+          properties: |
+            host=${{ inputs.host }}
+            threads=${{ inputs.threads }}
+            rampup=${{ inputs.ramp_up }}
+            duration=${{ inputs.duration }}
+          # Distributed mode with RMI SSL (optional): add these two repo secrets.
+          rmi-keystore: ${{ secrets.JMETER_RMI_KEYSTORE }}
+          rmi-keystore-password: ${{ secrets.JMETER_RMI_KEYSTORE_PASSWORD }}
+
+      - name: Report and history
+        uses: Bravo-Jorge/jmeter-action/report@v1
+        with:
+          jtl: ${{ steps.jmeter.outputs.jtl }}
+          test-plan: ${{ inputs.test_plan }}
+          environment: ${{ inputs.environment }}
+          threads: ${{ inputs.threads }}
+          worker-count: ${{ steps.jmeter.outputs.worker-count }}
+          notes: ${{ inputs.notes }}
+          max-error-pct: ${{ inputs.max_error_pct }}
+          max-p95-ms: ${{ inputs.max_p95_ms }}
+          parameters: |
+            host=${{ inputs.host }}
+            ramp-up=${{ inputs.ramp_up }}s
+            duration=${{ inputs.duration }}s
+            runner=${{ runner.name }}
+
+      - name: Keep raw results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: |
+            ${{ steps.jmeter.outputs.results-dir || 'jmeter-results' }}
+            jmeter-report
+          retention-days: 30
+          if-no-files-found: ignore

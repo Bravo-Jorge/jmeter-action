@@ -1,0 +1,27 @@
+# One jmeter-server worker. Run this on each load-generator machine.
+#   1. Set RMI_HOSTNAME below (or in a .env file) to THIS machine's LAN IP.
+#   2. Keep JMETER_VERSION / JMETER_PLUGINS identical to the controller runner's JMeter.
+#   3. docker compose up -d --build
+services:
+  jmeter-worker:
+    build:
+      context: .
+      args:
+        JMETER_VERSION: ${JMETER_VERSION:-5.6.3}
+        JMETER_PLUGINS: ${JMETER_PLUGINS:-}
+    image: jmeter-worker:${JMETER_VERSION:-5.6.3}
+    container_name: jmeter-worker
+    restart: unless-stopped
+    # Host networking: RMI hands out its own address and ports, which breaks
+    # behind Docker's port mapping.
+    network_mode: host
+    environment:
+      RMI_HOSTNAME: ${RMI_HOSTNAME:?set RMI_HOSTNAME to this machine's LAN IP}
+      SERVER_PORT: ${SERVER_PORT:-1099}
+      RMI_LOCALPORT: ${RMI_LOCALPORT:-50000}
+      KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:-changeit}
+      # Heap for the worker; raise for big thread counts.
+      JVM_ARGS: ${WORKER_JVM_ARGS:--Xms1g -Xmx2g}
+    volumes:
+      - ./data:/data              # test data files, referenced as /data/<file>
+      - ./keystore:/keystore:ro   # optional: rmi_keystore.jks enables RMI SSL

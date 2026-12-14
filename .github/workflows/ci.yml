@@ -1,0 +1,86 @@
+# Fast checks on GitHub-hosted runners for every push and pull request.
+# The full end-to-end check on real self-hosted hardware is validate.yml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Report builder tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -v
+
+  lint:
+    name: Lint scripts and workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -S warning run/*.sh report/*.sh workers/entrypoint.sh
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color -shellcheck=
+
+  smoke:
+    name: Real JMeter run (local mode, build only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start a test target on this runner
+        run: |
+          python3 -m http.server 8088 --directory tests/target > /dev/null 2>&1 &
+          for _ in $(seq 20); do curl -fs http://127.0.0.1:8088/ > /dev/null && exit 0; sleep 0.5; done
+          echo "::error::Test target didn't start"; exit 1
+
+      - name: Run
+        id: jmeter
+        uses: ./run
+        with:
+          test-plan: tests/plans/example.jmx
+          properties: |
+            protocol=http
+            host=127.0.0.1
+            port=8088
+            threads=5
+            rampup=2
+            duration=15
+            think=200
+
+      - name: Report (build only)
+        id: report
+        uses: ./report
+        with:
+          jtl: ${{ steps.jmeter.outputs.jtl }}
+          test-plan: tests/plans/example.jmx
+          threads: "5"
+          worker-count: ${{ steps.jmeter.outputs.worker-count }}
+          max-error-pct: "1"
+          publish: "false"
+
+      - name: Check the results
+        env:
+          SAMPLES: ${{ steps.report.outputs.samples }}
+          STATUS: ${{ steps.report.outputs.status }}
+          REPORT_DIR: ${{ steps.report.outputs.report-dir }}
+        run: |
+          echo "samples=$SAMPLES status=$STATUS"
+          [ "$SAMPLES" -gt 50 ] || { echo "::error::Too few samples ($SAMPLES)"; exit 1; }
+          [ "$STATUS" = "pass" ] || { echo "::error::Run didn't pass"; exit 1; }
+          [ -f "$REPORT_DIR/index.html" ] || { echo "::error::No report page"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-report
+          path: |
+            jmeter-results
+            jmeter-report
+          if-no-files-found: ignore

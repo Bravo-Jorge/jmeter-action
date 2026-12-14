@@ -1,0 +1,204 @@
+# End-to-end validation on a real self-hosted runner (Mac, in the home lab).
+# Starts its own test target on the runner, so it never sends load anywhere else.
+#   1. Local mode: the runner generates the load, the report is published to the history.
+#   2. Distributed mode: the runner is the controller for two jmeter-server workers.
+#      By default it starts both as Docker containers on the runner itself; give real
+#      workers (e.g. on Fara) to test across the network and through firewalls.
+# Run it before tagging a release.
+name: Validate on self-hosted
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label to validate on
+        default: jmeter
+      workers:
+        description: "Real workers to use (host:port, comma-separated). Blank = start two on the runner with Docker"
+        default: ""
+      target_host:
+        description: "Address workers use to reach the test target (blank = 127.0.0.1, right for workers on the runner)"
+        default: ""
+      heap:
+        description: Java heap for JMeter on the runner (small default fits a 4 GB machine)
+        default: "-Xms256m -Xmx768m"
+      worker_heap:
+        description: Java heap for each Docker worker started on the runner
+        default: "-Xms128m -Xmx512m"
+      distributed:
+        description: Also validate distributed mode
+        type: boolean
+        default: true
+      duration:
+        description: Length of each test (seconds)
+        default: "30"
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: [self-hosted, linux, "${{ inputs.runner }}"]
+    timeout-minutes: 45
+    env:
+      TARGET_PORT: "8088"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the test target on this runner
+        run: |
+          python3 -m http.server "$TARGET_PORT" --bind 0.0.0.0 --directory tests/target > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/target.pid"
+          for _ in $(seq 20); do curl -fs "http://127.0.0.1:$TARGET_PORT/" > /dev/null && exit 0; sleep 0.5; done
+          echo "::error::Test target didn't start"; exit 1
+
+      # ---------------------------------------------------------------- local mode
+      - name: "Local mode: run"
+        id: local
+        uses: ./run
+        with:
+          test-plan: tests/plans/example.jmx
+          heap: ${{ inputs.heap }}
+          results-dir: results-local
+          properties: |
+            protocol=http
+            host=127.0.0.1
+            port=${{ env.TARGET_PORT }}
+            threads=10
+            rampup=5
+            duration=${{ inputs.duration }}
+            think=200
+
+      - name: "Local mode: report and publish"
+        id: local_report
+        uses: ./report
+        with:
+          jtl: ${{ steps.local.outputs.jtl }}
+          test-plan: tests/plans/example.jmx
+          name: validate-local
+          environment: home lab
+          threads: "10"
+          worker-count: ${{ steps.local.outputs.worker-count }}
+          run-id: ${{ github.run_id }}-${{ github.run_attempt }}-local
+          max-error-pct: "1"
+          report-dir: report-local
+          notes: Validation run of ${{ github.sha }}
+          parameters: runner=${{ runner.name }}
+
+      - name: "Local mode: check"
+        env:
+          SAMPLES: ${{ steps.local_report.outputs.samples }}
+          MODE: ${{ steps.local.outputs.mode }}
+        run: |
+          echo "mode=$MODE samples=$SAMPLES"
+          [ "$MODE" = "local" ] && [ "$SAMPLES" -gt 100 ] || { echo "::error::Local mode check failed"; exit 1; }
+
+      # ---------------------------------------------------------- distributed mode
+      - name: "Distributed mode: start two workers on this runner"
+        id: workers
+        if: inputs.distributed
+        env:
+          GIVEN: ${{ inputs.workers }}
+          WORKER_HEAP: ${{ inputs.worker_heap }}
+        run: |
+          if [ -n "$GIVEN" ]; then
+            echo "list=$GIVEN" >> "$GITHUB_OUTPUT"
+            echo "Using the given workers: $GIVEN"
+            exit 0
+          fi
+          docker version > /dev/null || { echo "::error::Docker isn't available on this runner; install it or pass real workers"; exit 1; }
+          version="$("$JMETER" --version 2> /dev/null | grep -m1 -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' || echo 5.6.3)"
+          docker build -q -t "jmeter-worker:validate" --build-arg JMETER_VERSION="$version" workers/
+          for i in 1 2; do
+            docker rm -f "jmv-worker-$i" > /dev/null 2>&1 || true
+            docker run -d --name "jmv-worker-$i" --network host \
+              -e RMI_HOSTNAME=127.0.0.1 -e SERVER_PORT="$((1098 + i))" -e RMI_LOCALPORT="$((49999 + i))" \
+              -e JVM_ARGS="$WORKER_HEAP" jmeter-worker:validate > /dev/null
+          done
+          # Wait for both workers; if one never answers, show why and stop here.
+          for i in 1 2; do
+            port=$((1098 + i)); up=false
+            for _ in $(seq 90); do
+              if (exec 3<>/dev/tcp/127.0.0.1/$port) 2> /dev/null; then up=true; break; fi
+              [ "$(docker inspect -f '{{.State.Running}}' "jmv-worker-$i" 2> /dev/null)" = "true" ] || break
+              sleep 1
+            done
+            if [ "$up" != true ]; then
+              echo "::error::Worker $i didn't start listening on port $port. Its output:"
+              docker logs --tail 40 "jmv-worker-$i" 2>&1 || true
+              exit 1
+            fi
+            echo "✓ worker $i is listening on port $port"
+          done
+          echo "list=127.0.0.1:1099,127.0.0.1:1100" >> "$GITHUB_OUTPUT"
+          echo "controller=127.0.0.1" >> "$GITHUB_OUTPUT"
+          echo "started=true" >> "$GITHUB_OUTPUT"
+
+      - name: "Distributed mode: run"
+        id: dist
+        if: inputs.distributed
+        uses: ./run
+        with:
+          test-plan: tests/plans/example.jmx
+          heap: ${{ inputs.heap }}
+          results-dir: results-distributed
+          workers: ${{ steps.workers.outputs.list }}
+          controller-host: ${{ steps.workers.outputs.controller }}
+          properties: |
+            protocol=http
+            host=${{ inputs.target_host || '127.0.0.1' }}
+            port=${{ env.TARGET_PORT }}
+            threads=5
+            rampup=5
+            duration=${{ inputs.duration }}
+            think=200
+
+      - name: "Distributed mode: report and publish"
+        id: dist_report
+        if: inputs.distributed
+        uses: ./report
+        with:
+          jtl: ${{ steps.dist.outputs.jtl }}
+          test-plan: tests/plans/example.jmx
+          name: validate-distributed
+          environment: home lab
+          threads: "5"
+          worker-count: ${{ steps.dist.outputs.worker-count }}
+          run-id: ${{ github.run_id }}-${{ github.run_attempt }}-distributed
+          max-error-pct: "1"
+          report-dir: report-distributed
+          notes: Validation run of ${{ github.sha }}
+          parameters: |
+            runner=${{ runner.name }}
+            workers=${{ steps.dist.outputs.workers }}
+
+      - name: "Distributed mode: check"
+        if: inputs.distributed
+        env:
+          SAMPLES: ${{ steps.dist_report.outputs.samples }}
+          MODE: ${{ steps.dist.outputs.mode }}
+          COUNT: ${{ steps.dist.outputs.worker-count }}
+        run: |
+          echo "mode=$MODE workers=$COUNT samples=$SAMPLES"
+          [ "$MODE" = "distributed" ] && [ "$COUNT" -ge 2 ] && [ "$SAMPLES" -gt 100 ] \
+            || { echo "::error::Distributed mode check failed"; exit 1; }
+
+      # ------------------------------------------------------------------ tidy up
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validation-${{ github.run_number }}
+          path: |
+            results-local
+            results-distributed
+            report-local
+            report-distributed
+          if-no-files-found: ignore
+
+      - name: Stop the target and workers
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/target.pid" ] && kill "$(cat "$RUNNER_TEMP/target.pid")" 2> /dev/null || true
+          docker rm -f jmv-worker-1 jmv-worker-2 > /dev/null 2>&1 || true
+          rm -rf results-local results-distributed report-local report-distributed

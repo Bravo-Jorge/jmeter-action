@@ -1,0 +1,7 @@
+__pycache__/
+jmeter-results/
+jmeter-report/
+results-*/
+report-*/
+workers/.env
+workers/keystore/*.jks

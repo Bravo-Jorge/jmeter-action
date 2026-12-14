@@ -1,0 +1,133 @@
+name: Run a JMeter test
+description: >
+  Runs a JMeter test plan in non-GUI mode on this runner, or as the controller of
+  distributed jmeter-server workers. Finds or installs JMeter, passes properties into
+  the plan, and writes the results as a CSV .jtl for the report action.
+author: Bravo-Jorge
+
+inputs:
+  test-plan:
+    description: Path to the .jmx test plan.
+    required: true
+  properties:
+    description: >
+      Properties for the plan, one key=value per line (read in the plan with
+      ${__P(key,default)}). In distributed mode they are sent to every worker too.
+    default: ""
+  workers:
+    description: >
+      Distributed mode: jmeter-server workers as host or host:port, separated by commas
+      or new lines. Leave empty to run the test on this runner.
+    default: ""
+  jmeter-version:
+    description: JMeter version to download when the runner has no JMeter of its own.
+    default: "5.6.3"
+  jmeter-home:
+    description: >
+      Use the JMeter installed here instead of downloading one (falls back to the
+      runner's JMETER_HOME environment variable).
+    default: ""
+  heap:
+    description: Java heap for JMeter on this runner.
+    default: "-Xms1g -Xmx2g"
+  results-dir:
+    description: Folder for results.jtl and jmeter.log (created if missing, emptied first).
+    default: jmeter-results
+  extra-args:
+    description: Extra JMeter command-line arguments, one per line.
+    default: ""
+  controller-host:
+    description: >
+      Distributed mode: the address workers use to send results back to this runner.
+      Default: the runner's JMETER_CONTROLLER_HOST variable, else its first IP address.
+    default: ""
+  client-rmi-port:
+    description: >
+      Distributed mode: first port workers connect back to (one port per worker).
+      Default: the runner's JMETER_CLIENT_RMI_PORT variable, else 60000.
+    default: ""
+  rmi-keystore:
+    description: "Distributed mode with RMI SSL: the rmi_keystore.jks, base64-encoded (pass a secret)."
+    default: ""
+  rmi-keystore-password:
+    description: Password for rmi-keystore (pass a secret).
+    default: ""
+
+outputs:
+  jtl:
+    description: Path to the results file (CSV with a header row).
+    value: ${{ steps.run.outputs.jtl }}
+  log:
+    description: Path to jmeter.log.
+    value: ${{ steps.run.outputs.log }}
+  results-dir:
+    description: The results folder.
+    value: ${{ steps.run.outputs.results_dir }}
+  exit-code:
+    description: JMeter's exit code.
+    value: ${{ steps.run.outputs.exit_code }}
+  mode:
+    description: local or distributed.
+    value: ${{ steps.run.outputs.mode }}
+  worker-count:
+    description: Number of workers (0 in local mode).
+    value: ${{ steps.run.outputs.worker_count }}
+  workers:
+    description: The workers, cleaned up and comma-separated.
+    value: ${{ steps.run.outputs.workers }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check for Python and Java
+      id: prereq
+      shell: bash
+      run: |
+        command -v python3 > /dev/null || { echo "::error::python3 is not installed on this runner"; exit 1; }
+        if command -v java > /dev/null; then
+          echo "java=found" >> "$GITHUB_OUTPUT"
+          java -version 2>&1 | head -1
+        else
+          echo "java=missing" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Install Java (only if the runner has none)
+      if: steps.prereq.outputs.java == 'missing'
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: "17"
+
+    - name: Find or install JMeter
+      shell: bash
+      env:
+        IN_HOME: ${{ inputs.jmeter-home }}
+        VERSION: ${{ inputs.jmeter-version }}
+      run: bash "$GITHUB_ACTION_PATH/find-jmeter.sh"
+
+    - name: Check the workers
+      if: inputs.workers != ''
+      shell: bash
+      env:
+        WORKERS: ${{ inputs.workers }}
+      run: bash "$GITHUB_ACTION_PATH/check-workers.sh"
+
+    - name: Run the test
+      id: run
+      shell: bash
+      env:
+        PLAN: ${{ inputs.test-plan }}
+        PROPERTIES: ${{ inputs.properties }}
+        WORKERS: ${{ inputs.workers }}
+        HEAP: ${{ inputs.heap }}
+        RESULTS_DIR: ${{ inputs.results-dir }}
+        EXTRA_ARGS: ${{ inputs.extra-args }}
+        IN_CONTROLLER_HOST: ${{ inputs.controller-host }}
+        IN_CLIENT_RMI_PORT: ${{ inputs.client-rmi-port }}
+        RMI_KEYSTORE_B64: ${{ inputs.rmi-keystore }}
+        RMI_KEYSTORE_PASSWORD: ${{ inputs.rmi-keystore-password }}
+      run: bash "$GITHUB_ACTION_PATH/run-jmeter.sh"
+
+branding:
+  icon: activity
+  color: orange

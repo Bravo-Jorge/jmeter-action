@@ -1,0 +1,130 @@
+name: JMeter report and history
+description: >
+  Turns a JMeter .jtl into a report page and adds it to a history site on the
+  gh-pages branch (trend charts, every run in a table), ready for GitHub Pages.
+  Safe when several runs publish at once. Can fail the job on error-rate or p95 limits.
+author: Bravo-Jorge
+
+inputs:
+  jtl:
+    description: Path to the results file (CSV with a header row, as the run action writes it).
+    required: true
+  test-plan:
+    description: Path of the .jmx that ran. Its file name is the test's name unless name is set.
+    default: ""
+  name:
+    description: Test name in the history. Runs with the same name are compared with each other.
+    default: ""
+  environment:
+    description: Environment label shown in the history (e.g. staging).
+    default: ""
+  threads:
+    description: Virtual users per load generator (the history shows the total).
+    default: ""
+  worker-count:
+    description: >
+      Number of distributed workers (the run action's worker-count output). 0 means a
+      local run. Used for the total thread count and the mode shown on the report.
+    default: "0"
+  notes:
+    description: Free text shown in the history table.
+    default: ""
+  parameters:
+    description: Extra details shown on the report, one key=value per line.
+    default: ""
+  max-error-pct:
+    description: Mark the run failed above this error rate (%). Empty = no limit.
+    default: ""
+  max-p95-ms:
+    description: Mark the run failed above this p95 (ms). Empty = no limit.
+    default: ""
+  fail-on-limits:
+    description: Fail this step (after publishing) when a limit is broken.
+    default: "true"
+  publish:
+    description: Push to the pages branch. With false, only builds the report locally.
+    default: "true"
+  pages-branch:
+    description: Branch the history site lives on.
+    default: gh-pages
+  keep-runs:
+    description: Keep only the newest N runs on the site (0 keeps everything).
+    default: "0"
+  title:
+    description: Heading of the history page.
+    default: Load test history
+  start-workflow:
+    description: >
+      Workflow file name for the history page's "Start a test" button. Default: the
+      workflow this step runs in. Set to "none" to hide the button.
+    default: ""
+  run-id:
+    description: >
+      Unique id for this report. Default: run id and attempt. Set it when one workflow
+      run publishes more than one report.
+    default: ""
+  report-dir:
+    description: Where to put a copy of this run's report (for upload-artifact).
+    default: jmeter-report
+  token:
+    description: Token that can push to the repository (needs contents write).
+    default: ${{ github.token }}
+  repository:
+    description: Repository to publish to (owner/name).
+    default: ${{ github.repository }}
+
+outputs:
+  status:
+    description: pass or fail.
+    value: ${{ steps.report.outputs.status }}
+  error-pct:
+    description: Error rate (%).
+    value: ${{ steps.report.outputs.error_pct }}
+  p95-ms:
+    description: 95th percentile response time (ms).
+    value: ${{ steps.report.outputs.p95_ms }}
+  throughput:
+    description: Requests per second.
+    value: ${{ steps.report.outputs.throughput }}
+  samples:
+    description: Number of samples.
+    value: ${{ steps.report.outputs.samples }}
+  report-path:
+    description: This run's page, relative to the site root (e.g. runs/123-1/).
+    value: ${{ steps.report.outputs.report_path }}
+  report-dir:
+    description: Local copy of this run's report.
+    value: ${{ steps.report.outputs.report_dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build the report and add it to the history
+      id: report
+      shell: bash
+      env:
+        JTL: ${{ inputs.jtl }}
+        PLAN: ${{ inputs.test-plan }}
+        NAME: ${{ inputs.name }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        THREADS: ${{ inputs.threads }}
+        WORKER_COUNT: ${{ inputs.worker-count }}
+        NOTES: ${{ inputs.notes }}
+        PARAMETERS: ${{ inputs.parameters }}
+        MAX_ERR: ${{ inputs.max-error-pct }}
+        MAX_P95: ${{ inputs.max-p95-ms }}
+        FAIL_ON_LIMITS: ${{ inputs.fail-on-limits }}
+        PUBLISH: ${{ inputs.publish }}
+        BRANCH: ${{ inputs.pages-branch }}
+        KEEP: ${{ inputs.keep-runs }}
+        TITLE: ${{ inputs.title }}
+        START_WORKFLOW: ${{ inputs.start-workflow }}
+        IN_RUN_ID: ${{ inputs.run-id }}
+        REPORT_DIR: ${{ inputs.report-dir }}
+        TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repository }}
+      run: bash "$GITHUB_ACTION_PATH/publish.sh"
+
+branding:
+  icon: bar-chart-2
+  color: orange
