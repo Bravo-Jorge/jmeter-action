@@ -43,7 +43,7 @@ jobs:
     env:
       TARGET_PORT: "8088"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Start the test target on this runner
         run: |
