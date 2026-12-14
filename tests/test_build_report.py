@@ -56,7 +56,18 @@ class Analyse(unittest.TestCase):
             # Steady 10 req/s for 5.5 s.
             write_jtl(jtl, [row(1_000_000 + i * 100, 1) for i in range(55)])
             tl = br.analyse(br.read_jtl(jtl))["timeline"]
-        self.assertGreater(tl["rps"][-1], 7)  # would be ~5 if divided by a full window
+        self.assertTrue(all(8 <= r <= 12 for r in tl["rps"]), tl["rps"])  # no fake drop at the end
+
+    def test_slow_last_requests_dont_spike_the_last_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            jtl = Path(d, "r.jtl")
+            # Steady 10 ms responses, then the final requests take 3 s to come back.
+            rows = [row(1_000_000 + i * 100, 10) for i in range(50)]
+            rows += [row(1_005_000 + i * 100, 3000) for i in range(3)]
+            write_jtl(jtl, rows)
+            tl = br.analyse(br.read_jtl(jtl))["timeline"]
+        # The slow ones are plotted when they were sent, not piled into a window 3 s later.
+        self.assertLessEqual(len(tl["t"]), 6)
 
     def test_threads_add_up_across_load_generators(self):
         with tempfile.TemporaryDirectory() as d:

@@ -99,8 +99,11 @@ def analyse(rows: list[dict]) -> dict:
     error_kinds: Counter = Counter()
     error_example: dict = {}
 
+    # Timeline windows group requests by when they were sent (like JMeter's own dashboard).
+    # Grouping by when they finished would leave only the slowest stragglers in the last window.
+    last_start = max(r["_ts"] for r in rows)
     bucket_ms = max(1000, math.ceil((end - start) / MAX_POINTS / 1000) * 1000)
-    nb = int((end - start) // bucket_ms) + 1
+    nb = int((last_start - start) // bucket_ms) + 1
     b_count = [0] * nb
     b_err = [0] * nb
     b_el: list[list[int]] = [[] for _ in range(nb)]
@@ -132,8 +135,7 @@ def analyse(rows: list[dict]) -> dict:
             error_kinds[key] += 1
             error_example.setdefault(key, label)
 
-        b = int((r["_ts"] + el - start) // bucket_ms)
-        b = min(b, nb - 1)
+        b = min(int((r["_ts"] - start) // bucket_ms), nb - 1)
         b_count[b] += 1
         b_el[b].append(el)
         if not ok:
@@ -157,17 +159,24 @@ def analyse(rows: list[dict]) -> dict:
         labels.append(s)
 
     per_s = bucket_ms / 1000
-    # The last window is usually partial: divide by the time it actually covers.
+    # The last window is usually partial. Under half a window is too little to plot
+    # honestly, so it's left off the charts (its requests still count in every total);
+    # otherwise its rates are divided by the time it actually covers.
     widths = [per_s] * nb
-    widths[-1] = max((end - start - (nb - 1) * bucket_ms) / 1000, per_s * 0.25)
+    last_cover = (last_start - start - (nb - 1) * bucket_ms) / 1000 + 0.001
+    keep = nb
+    if nb > 1 and last_cover < per_s / 2:
+        keep = nb - 1
+    else:
+        widths[-1] = max(last_cover, per_s / 2)
     timeline = {
         "bucket_s": per_s,
-        "t": [start + i * bucket_ms for i in range(nb)],
-        "rps": [round(c / w, 2) for c, w in zip(b_count, widths)],
-        "eps": [round(e / w, 2) for e, w in zip(b_err, widths)],
-        "avg": [round(sum(v) / len(v), 1) if v else None for v in b_el],
-        "p95": [percentile(sorted(v), 95) if v else None for v in b_el],
-        "threads": [sum(d.values()) for d in b_threads],
+        "t": [start + i * bucket_ms for i in range(keep)],
+        "rps": [round(c / w, 2) for c, w in zip(b_count[:keep], widths)],
+        "eps": [round(e / w, 2) for e, w in zip(b_err[:keep], widths)],
+        "avg": [round(sum(v) / len(v), 1) if v else None for v in b_el[:keep]],
+        "p95": [percentile(sorted(v), 95) if v else None for v in b_el[:keep]],
+        "threads": [sum(d.values()) for d in b_threads[:keep]],
     }
 
     errors = [

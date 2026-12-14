@@ -1,95 +1,77 @@
 # jmeter-action
 
-GitHub Actions for self-service load testing with JMeter. A team presses **Run workflow**, the test runs on their own self-hosted machines (alone or as a distributed test), and the result is filed into a history site on GitHub Pages, with a report page for every run.
+[![CI](https://github.com/Bravo-Jorge/jmeter-action/actions/workflows/ci.yml/badge.svg)](https://github.com/Bravo-Jorge/jmeter-action/actions/workflows/ci.yml)
+[![License: MIT-0](https://img.shields.io/badge/license-MIT--0-blue.svg)](LICENSE)
 
-| Piece | What it does |
-|---|---|
-| [`run/`](run/action.yml) | Runs a `.jmx` plan, either locally on the runner or as the controller for distributed `jmeter-server` workers. Finds or installs JMeter and passes properties into the plan. |
-| [`report/`](report/action.yml) | Turns the results into a report page and adds it to the history on `gh-pages`. Safe when several runs publish at once. Can fail the job on error-rate or p95 limits. |
-| [`workers/`](workers/) | Docker image and compose file for distributed-mode workers. |
-| [`examples/load-test.yml`](examples/load-test.yml) | The workflow a team copies: the Run form plus the two actions. |
+**Self-service JMeter load testing on GitHub Actions.** Anyone on your team presses **Run workflow**. The test runs on your own machines, alone or spread across several, and every result is added to a history site with trend charts and a report for each run.
 
-## For a team: getting started
+**[See it live →](https://bravo-jorge.github.io/jmeter-action/)** (this repo's own validation runs)
 
-1. **Copy** [`examples/load-test.yml`](examples/load-test.yml) to `.github/workflows/load-test.yml` in the repo that holds your test plans. If you're using a fork, replace `Bravo-Jorge/jmeter-action` with the fork's path. Keep the `@v1` (or a full version like `@v1.0.0`).
-2. **Make your plans read properties** instead of fixed numbers, e.g. Number of Threads = `${__P(threads,10)}`. [`tests/plans/example.jmx`](tests/plans/example.jmx) reads `host`, `protocol`, `port`, `threads`, `rampup`, `duration` and `think` this way.
-3. **Register a self-hosted runner** with the label `jmeter` (see [Runners](#self-hosted-runners)).
-4. **Run it once** from the Actions tab. This creates the `gh-pages` branch.
-5. **Turn on Pages:** Settings → Pages → *Deploy from a branch* → `gh-pages`, `/ (root)`. The history page lives there, and its **▶ Start a test** button opens the Run form.
+![History page: trend charts for p95, throughput and error rate across runs, and a table of every run](docs/images/history.png)
 
-Anyone with **write** access to the repo can start tests. Each runner runs one test at a time, and other runs wait in GitHub's queue (nothing is cancelled).
+## What you get
 
-## The actions
+- **A Run button with a form.** Pick the test plan, users, duration and limits, then run. No JMeter install on anyone's laptop.
+- **A report for every run.** Headline numbers compared with the last run, charts over time, per-request percentiles, the top errors, and a per-machine breakdown for distributed tests.
+- **A history page.** Every run in one table, with trend charts that show whether things are getting faster or slower. It's plain static files on GitHub Pages, so there's no server or database to run.
+- **Pass/fail limits.** Set a maximum error rate or p95, and a run that breaks one is marked **Failed** and fails the workflow.
+- **Distributed mode.** Spread the load across `jmeter-server` workers when one machine isn't enough. A Docker setup for the workers is included.
 
-### `run`
+![A run's report: headline numbers, response time and throughput over the run](docs/images/report.png)
+
+## Quick start
+
+You need a repo with your `.jmx` test plans, and a Linux machine to run them on. It takes about 30 minutes the first time.
+
+1. **Copy the workflow.** Put [`examples/load-test.yml`](examples/load-test.yml) in your repo as `.github/workflows/load-test.yml`.
+2. **Make your plan read its settings.** In JMeter, type `${__P(threads,10)}` instead of a fixed number of threads, and do the same for ramp-up, duration and host. [`tests/plans/example.jmx`](tests/plans/example.jmx) shows all of them.
+3. **Add a runner.** Go to **Settings → Actions → Runners → New self-hosted runner**, and give it the label `jmeter` when you configure it. ([Runner requirements](#self-hosted-runners))
+4. **Run it once.** Go to **Actions → Load test → Run workflow**. This creates the `gh-pages` branch that holds the history.
+5. **Turn on the site.** Go to **Settings → Pages → Deploy from a branch** and pick `gh-pages`, `/ (root)`. Its **▶ Start a test** button opens the Run form from then on.
+
+Anyone with write access to the repo can start tests. Each runner takes one test at a time, and extra runs wait in line; nothing is cancelled.
+
+## How it works
+
+The example workflow is two steps, one per action:
 
 ```yaml
 - id: jmeter
-  uses: Bravo-Jorge/jmeter-action/run@v1
+  uses: Bravo-Jorge/jmeter-action/run@v1        # runs the test
   with:
     test-plan: tests/checkout.jmx
-    workers: ${{ inputs.workers }}       # blank = local run
+    workers: ${{ inputs.workers }}               # blank = run on this machine
     properties: |
-      host=staging.example.internal
-      threads=50
-```
+      host=${{ inputs.host }}
+      threads=${{ inputs.threads }}
 
-| Input | Default | |
-|---|---|---|
-| `test-plan` | *required* | Path to the `.jmx`. |
-| `properties` | | `key=value` per line, read in the plan with `${__P(key,default)}`. Sent to workers too in distributed mode. Blank lines and `#` comments are ignored. |
-| `workers` | | Distributed mode: `host` or `host:port` (default port 1099), separated by commas or new lines. |
-| `jmeter-version` | `5.6.3` | Version to download (checksum-verified) when the runner has none. |
-| `jmeter-home` | | Use this JMeter install. Falls back to the runner's `JMETER_HOME`, then the tool cache. |
-| `heap` | `-Xms1g -Xmx2g` | JMeter's Java heap on the runner. |
-| `results-dir` | `jmeter-results` | Where `results.jtl` and `jmeter.log` go. Emptied first. |
-| `extra-args` | | Extra JMeter arguments, one per line. |
-| `controller-host` | | Address workers send results back to. Default: the runner's `JMETER_CONTROLLER_HOST`, else its first IP. |
-| `client-rmi-port` | | First port workers connect back to. Default: the runner's `JMETER_CLIENT_RMI_PORT`, else `60000`. |
-| `rmi-keystore`, `rmi-keystore-password` | | RMI SSL for distributed mode: the keystore as base64, and its password (use secrets). |
-
-Outputs: `jtl`, `log`, `results-dir`, `exit-code`, `mode` (`local`/`distributed`), `worker-count`, `workers`.
-
-### `report`
-
-```yaml
-- uses: Bravo-Jorge/jmeter-action/report@v1
+- uses: Bravo-Jorge/jmeter-action/report@v1     # builds the report, adds it to the history
   with:
     jtl: ${{ steps.jmeter.outputs.jtl }}
     test-plan: tests/checkout.jmx
-    threads: "50"
+    threads: ${{ inputs.threads }}
     worker-count: ${{ steps.jmeter.outputs.worker-count }}
     max-error-pct: "5"
 ```
 
-| Input | Default | |
-|---|---|---|
-| `jtl` | *required* | The results file. |
-| `test-plan`, `name` | | The test's name in the history (default: the plan's file name). Runs with the same name are compared. |
-| `environment`, `notes` | | Shown in the history table. |
-| `threads`, `worker-count` | `0` workers | Threads per load generator, and the worker count from `run`. The report shows the total and the mode. |
-| `parameters` | | Extra `key=value` lines shown on the report page. |
-| `max-error-pct`, `max-p95-ms` | | Limits. Breaking one marks the run **Failed**. |
-| `fail-on-limits` | `true` | Fail the step (after publishing) when a limit is broken. |
-| `publish` | `true` | `false` builds the report without pushing anywhere. |
-| `pages-branch` | `gh-pages` | Branch the history site lives on. |
-| `keep-runs` | `0` | Keep only the newest N runs (`0` = all). |
-| `title` | `Load test history` | History page heading. |
-| `start-workflow` | this workflow | Workflow file for the **Start a test** button (`none` hides it). |
-| `run-id` | run id + attempt | Set this when one workflow run publishes more than one report. |
-| `report-dir` | `jmeter-report` | Local copy of this run's report, for `upload-artifact`. |
-| `token`, `repository` | `github.token`, this repo | Where to publish. The token needs `contents: write`. |
+- **`run`** finds JMeter on the runner, or downloads it once and checks the download. It passes your properties into the plan and runs the test. In distributed mode, it first checks that every worker answers.
+- **`report`** turns the results into a report page and pushes it, with the updated history, to the `gh-pages` branch. If two runs finish at the same moment, the later one rebuilds on top of the newer history, so no run is ever lost.
 
-Outputs: `status` (`pass`/`fail`), `error-pct`, `p95-ms`, `throughput`, `samples`, `report-path`, `report-dir`.
+Every input and output is listed in the **[reference](docs/reference.md)**.
 
 ## Self-hosted runners
 
-The actions expect **Linux** runners with `git`, `curl`, `python3` (3.8+), and Java 8+ (17 recommended). If Java is missing, `setup-java` downloads it on each run. Each runner also needs outbound HTTPS to GitHub, and network access to whatever it tests.
+The actions run on **Linux** machines you control, so tests can reach internal systems. Each runner needs:
 
-- **Installing a runner:** Settings → Actions → Runners → *New self-hosted runner*. Add the label `jmeter` during `./config.sh` (`--labels jmeter`), then install it as a service (`sudo ./svc.sh install && sudo ./svc.sh start`).
-- **JMeter on the runner:** with internet access, the first run downloads JMeter into the runner's tool cache, and later runs reuse it. On locked-down networks, or for plans that need plugins, install JMeter yourself. Then set `JMETER_HOME=/opt/apache-jmeter-5.6.3` in the runner's `.env` file and restart the runner.
-- **Keep test repos private** when they use self-hosted runners, so nobody outside can get code running on your machines.
-- **Is the runner the bottleneck?** If throughput stops rising while the target looks healthy, the runner is probably maxed out. Use a bigger machine, raise `heap`, or switch to distributed mode.
+- `git`, `curl`, `python3` (3.8 or newer) and Java 8 or newer (17 recommended). If Java is missing, it's downloaded on every run.
+- Outbound HTTPS to GitHub, and network access to the systems you test.
+- Enough CPU and memory for the load. The `heap` input sets JMeter's memory (default 2 GB).
+
+**Locked-down networks:** install JMeter on the runner yourself, with any plugins your plans need. Then set `JMETER_HOME=/path/to/jmeter` in the runner's `.env` file, and the action never downloads anything.
+
+**Keep test repos private**, or require approval for workflows from outside contributors (**Settings → Actions → General**). Self-hosted runners run whatever code a workflow gives them.
+
+**Is the runner the bottleneck?** If throughput stops rising while the system under test looks healthy, the load generator is probably maxed out. Use a bigger machine, raise `heap`, or switch to distributed mode.
 
 ## Distributed mode
 
@@ -99,68 +81,45 @@ The actions expect **Linux** runners with `git`, `curl`, `python3` (3.8+), and J
                               └──── results ─────  ──▶ worker 3  ─┘
 ```
 
-**Each worker runs the whole plan**, so 50 threads × 3 workers is 150 virtual users. The report shows the total, and adds a **Load generators** table: a worker with much worse numbers than the others was probably overloaded, not your system.
+Fill in the form's **workers** box with `host:port` for each worker, e.g. `10.0.4.21:1099,10.0.4.22:1099`. The runner becomes the controller.
 
-**Setting up a worker** (on each worker machine):
+**Each worker runs the whole plan**, so 50 threads × 3 workers is 150 users. The report shows the total, plus a **Load generators** table: a worker with much worse numbers than the rest was probably overloaded.
+
+**Starting a worker** (on each worker machine):
 
 ```bash
 cd workers
-cp .env.example .env      # set RMI_HOSTNAME to this machine's IP; JMETER_VERSION must match the runner's
+cp .env.example .env      # set RMI_HOSTNAME to this machine's IP
 docker compose up -d --build
 ```
 
-- Workers need the **same JMeter version and plugins** as the controller runner.
-- Data files (CSV Data Set etc.) are read **on the workers**. Put them in `workers/data/`, and refer to them as `/data/<file>` in plans.
-- Building the image needs internet access. On a locked-down network, build it once somewhere that has access, push it to an internal registry, and point `image:` at it.
-- A worker runs **one test at a time**. If teams use distributed mode at the same time, give each team its own workers.
+- Workers need the **same JMeter version and plugins** as the runner.
+- **Data files** (CSV Data Set etc.) are read on the workers. Put them in `workers/data/`, and refer to them in plans as `/data/<file>`.
+- A worker runs **one test at a time**. If teams test at the same time, give each team its own workers.
 
-**Network.** RMI goes both ways:
+**Firewall:** RMI connects in both directions.
 
-| From → to | Ports | Set by |
-|---|---|---|
-| Runner → each worker | `1099` and `50000` | `SERVER_PORT`, `RMI_LOCALPORT` in the worker's `.env` |
-| Each worker → runner | `60000` and up, one per worker | `client-rmi-port` input or `JMETER_CLIENT_RMI_PORT` |
+| From → to | Ports |
+|---|---|
+| Runner → each worker | `1099` and `50000` (set in the worker's `.env`) |
+| Each worker → runner | `60000` and up, one per worker (the `client-rmi-port` input) |
 
-If the runner has more than one network card, set `JMETER_CONTROLLER_HOST=<runner IP>` in the runner's `.env`.
+**Encryption:** RMI traffic is unencrypted by default. To turn on SSL, create a keystore with JMeter's `bin/create-rmi-keystore.sh` and put it in `workers/keystore/` on every worker. Then pass it, base64-encoded, to `run` as a secret (`rmi-keystore`, `rmi-keystore-password`). SSL must be on everywhere or off everywhere.
 
-**RMI SSL** (recommended outside a trusted network):
-1. Create a keystore with JMeter's `bin/create-rmi-keystore.sh`.
-2. Put it in `workers/keystore/rmi_keystore.jks` on every worker, and set `KEYSTORE_PASSWORD` in each worker's `.env`.
-3. Pass the keystore (as base64: `base64 -w0 rmi_keystore.jks`) and its password to `run` as secrets.
+## Using this at work
 
-SSL must be on everywhere or off everywhere.
+This repo is meant to be forked into a company's own GitHub organization:
 
-## Developing and validating
+1. **Fork or import** the repo into your org.
+2. **If it's private,** go to **Settings → Actions → General → Access** and allow other repos in the org to use it.
+3. **Change the references:** in `examples/load-test.yml`, replace `Bravo-Jorge/jmeter-action` with your fork's path.
+4. **Pin third-party actions** (`checkout`, `setup-java`, `upload-artifact`) to commit SHAs. Dependabot is already set up to keep them current.
+5. **Validate** on one of your own runners, then tag `v1.0.0` and `v1`. See [maintaining](docs/maintaining.md).
 
-| Check | Where | When |
-|---|---|---|
-| [`ci.yml`](.github/workflows/ci.yml): unit tests, shellcheck, actionlint, and a real local JMeter run | GitHub-hosted runners | Every push and PR |
-| [`validate.yml`](.github/workflows/validate.yml): local **and** distributed runs on real hardware, publishing to this repo's history | A self-hosted runner (label `jmeter`) | Before every release |
+## Contributing
 
-`validate.yml` starts its own test target on the runner, so it never sends load anywhere else. By default it also starts two workers as Docker containers on the runner (that needs Docker). To test across the network and through firewalls, pass real workers in its `workers` input, plus `target_host` set to the runner's IP so the workers can reach the target.
-
-Run the unit tests locally with `python3 -m unittest discover -s tests -v`.
-
-## Releasing
-
-1. Run **Validate on self-hosted** and check that it passes and both reports appear in the history.
-2. Update [`CHANGELOG.md`](CHANGELOG.md).
-3. Tag the release and move the major tag:
-   ```bash
-   git tag -a v1.2.0 -m "v1.2.0" && git push origin v1.2.0
-   git tag -f v1 v1.2.0 && git push -f origin v1
-   ```
-
-Inside `v1`, never remove or rename an input or output, never change a default's meaning, and keep reading every `history.json` an older version wrote. Anything that breaks those rules is `v2`. Changing the default `jmeter-version` counts as breaking too, because workers must match it.
-
-## Using this at work (forking)
-
-1. **Get the code into your org:** fork the repo, or import it if your org doesn't allow forks from personal accounts.
-2. **Let other repos use it:** if the repo is private, go to Settings → Actions → General → **Access** and choose *Accessible from repositories in the organization*.
-3. **Update the references:** replace `Bravo-Jorge/jmeter-action` in `examples/load-test.yml` and this README with the new path.
-4. **Pin third-party actions:** pin `actions/checkout`, `actions/setup-java` and `actions/upload-artifact` to full commit SHAs, and turn on Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml) is included) to keep them current.
-5. **Validate before the first release there:** register a runner on the org repo and run `validate.yml`, then tag `v1.0.0` and `v1`.
+Checks, the validation setup and the release rules are in **[docs/maintaining.md](docs/maintaining.md)**. Run the unit tests with `python3 -m unittest discover -s tests -v`.
 
 ## License
 
-[MIT No Attribution](LICENSE): anyone can use, copy, change and share this, for any purpose, with no conditions. You don't even have to keep the copyright notice.
+[MIT No Attribution](LICENSE): use, copy, change and share it for anything, with no conditions, not even keeping the copyright notice.
