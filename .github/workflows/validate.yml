@@ -1,9 +1,13 @@
-# End-to-end validation on a real self-hosted runner (Mac, in the home lab).
+# End-to-end validation on a real self-hosted runner.
 # Starts its own test target on the runner, so it never sends load anywhere else.
 #   1. Local mode: the runner generates the load, the report is published to the history.
 #   2. Distributed mode: the runner is the controller for two jmeter-server workers.
 #      By default it starts both as Docker containers on the runner itself; give real
-#      workers (e.g. on Fara) to test across the network and through firewalls.
+#      workers to test across the network and through firewalls.
+#   3. A GitHub-hosted job builds both reports and publishes them to the history, so
+#      the token that can push never reaches the self-hosted runner.
+# Distributed mode always uses RMI SSL: a throwaway keystore for the Docker workers,
+# or the JMETER_RMI_KEYSTORE / JMETER_RMI_KEYSTORE_PASSWORD secrets for real workers.
 # Run it before tagging a release.
 name: Validate on self-hosted
 
@@ -17,7 +21,7 @@ on:
         description: "Real workers to use (host:port, comma-separated). Blank = start two on the runner with Docker"
         default: ""
       target_host:
-        description: "Address workers use to reach the test target (blank = 127.0.0.1, right for workers on the runner)"
+        description: "Address workers use to reach the test target (blank = 127.0.0.1, right for workers on the runner; set = the target listens on the network)"
         default: ""
       heap:
         description: Java heap for JMeter on the runner (small default fits a 4 GB machine)
@@ -34,7 +38,7 @@ on:
         default: "30"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   validate:
@@ -42,12 +46,22 @@ jobs:
     timeout-minutes: 45
     env:
       TARGET_PORT: "8088"
+    outputs:
+      local-workers: ${{ steps.local.outputs.worker-count }}
+      dist-workers: ${{ steps.dist.outputs.worker-count }}
+      runner-name: ${{ runner.name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Start the test target on this runner
+        env:
+          TARGET_HOST: ${{ inputs.target_host }}
         run: |
-          python3 -m http.server "$TARGET_PORT" --bind 0.0.0.0 --directory tests/target > /dev/null 2>&1 &
+          # Only listen on the network when workers elsewhere need to reach the target.
+          bind=127.0.0.1; [ -n "$TARGET_HOST" ] && bind=0.0.0.0
+          python3 -m http.server "$TARGET_PORT" --bind "$bind" --directory tests/target > /dev/null 2>&1 &
           echo $! > "$RUNNER_TEMP/target.pid"
           for _ in $(seq 20); do curl -fs "http://127.0.0.1:$TARGET_PORT/" > /dev/null && exit 0; sleep 0.5; done
           echo "::error::Test target didn't start"; exit 1
@@ -69,29 +83,14 @@ jobs:
             duration=${{ inputs.duration }}
             think=200
 
-      - name: "Local mode: report and publish"
-        id: local_report
-        uses: ./report
-        with:
-          jtl: ${{ steps.local.outputs.jtl }}
-          test-plan: tests/plans/example.jmx
-          name: validate-local
-          environment: home lab
-          threads: "10"
-          worker-count: ${{ steps.local.outputs.worker-count }}
-          run-id: ${{ github.run_id }}-${{ github.run_attempt }}-local
-          max-error-pct: "1"
-          report-dir: report-local
-          notes: Validation run of ${{ github.sha }}
-          parameters: runner=${{ runner.name }}
-
       - name: "Local mode: check"
         env:
-          SAMPLES: ${{ steps.local_report.outputs.samples }}
+          JTL: ${{ steps.local.outputs.jtl }}
           MODE: ${{ steps.local.outputs.mode }}
         run: |
-          echo "mode=$MODE samples=$SAMPLES"
-          [ "$MODE" = "local" ] && [ "$SAMPLES" -gt 100 ] || { echo "::error::Local mode check failed"; exit 1; }
+          samples=$(($(wc -l < "$JTL") - 1))
+          echo "mode=$MODE samples=$samples"
+          [ "$MODE" = "local" ] && [ "$samples" -gt 100 ] || { echo "::error::Local mode check failed"; exit 1; }
 
       # ---------------------------------------------------------- distributed mode
       - name: "Distributed mode: start two workers on this runner"
@@ -107,11 +106,27 @@ jobs:
             exit 0
           fi
           docker version > /dev/null || { echo "::error::Docker isn't available on this runner; install it or pass real workers"; exit 1; }
+          command -v keytool > /dev/null || { echo "::error::keytool (part of the JDK) is needed to make the workers' keystore"; exit 1; }
+
+          # Throwaway keystore for this run only. The workers use host networking, so
+          # without RMI SSL anyone on the LAN could send them a plan while they run.
+          ks_dir="$RUNNER_TEMP/validate-rmi"
+          rm -rf "$ks_dir" && mkdir -p "$ks_dir"
+          pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          echo "::add-mask::$pw"
+          keytool -genkeypair -alias rmi -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=jmeter-validate" -keystore "$ks_dir/rmi_keystore.jks" \
+            -storepass "$pw" -keypass "$pw" -noprompt > /dev/null
+          chmod 755 "$ks_dir"; chmod 644 "$ks_dir/rmi_keystore.jks"   # the workers run as uid 10001
+          echo "VALIDATE_RMI_KEYSTORE=$ks_dir/rmi_keystore.jks" >> "$GITHUB_ENV"
+          echo "VALIDATE_RMI_PASSWORD=$pw" >> "$GITHUB_ENV"
+
           version="$("$JMETER" --version 2> /dev/null | grep -m1 -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' || echo 5.6.3)"
           docker build -q -t "jmeter-worker:validate" --build-arg JMETER_VERSION="$version" workers/
           for i in 1 2; do
             docker rm -f "jmv-worker-$i" > /dev/null 2>&1 || true
             docker run -d --name "jmv-worker-$i" --network host \
+              -v "$ks_dir:/keystore:ro" -e KEYSTORE_PASSWORD="$pw" \
               -e RMI_HOSTNAME=127.0.0.1 -e SERVER_PORT="$((1098 + i))" -e RMI_LOCALPORT="$((49999 + i))" \
               -e JVM_ARGS="$WORKER_HEAP" jmeter-worker:validate > /dev/null
           done
@@ -144,6 +159,10 @@ jobs:
           results-dir: results-distributed
           workers: ${{ steps.workers.outputs.list }}
           controller-host: ${{ steps.workers.outputs.controller }}
+          # Docker workers: this run's throwaway keystore. Real workers: the repo secrets.
+          rmi-keystore: ${{ steps.workers.outputs.started != 'true' && secrets.JMETER_RMI_KEYSTORE || '' }}
+          rmi-keystore-file: ${{ env.VALIDATE_RMI_KEYSTORE }}
+          rmi-keystore-password: ${{ steps.workers.outputs.started == 'true' && env.VALIDATE_RMI_PASSWORD || secrets.JMETER_RMI_KEYSTORE_PASSWORD }}
           properties: |
             protocol=http
             host=${{ inputs.target_host || '127.0.0.1' }}
@@ -153,34 +172,16 @@ jobs:
             duration=${{ inputs.duration }}
             think=200
 
-      - name: "Distributed mode: report and publish"
-        id: dist_report
-        if: inputs.distributed
-        uses: ./report
-        with:
-          jtl: ${{ steps.dist.outputs.jtl }}
-          test-plan: tests/plans/example.jmx
-          name: validate-distributed
-          environment: home lab
-          threads: "5"
-          worker-count: ${{ steps.dist.outputs.worker-count }}
-          run-id: ${{ github.run_id }}-${{ github.run_attempt }}-distributed
-          max-error-pct: "1"
-          report-dir: report-distributed
-          notes: Validation run of ${{ github.sha }}
-          parameters: |
-            runner=${{ runner.name }}
-            workers=${{ steps.dist.outputs.workers }}
-
       - name: "Distributed mode: check"
         if: inputs.distributed
         env:
-          SAMPLES: ${{ steps.dist_report.outputs.samples }}
+          JTL: ${{ steps.dist.outputs.jtl }}
           MODE: ${{ steps.dist.outputs.mode }}
           COUNT: ${{ steps.dist.outputs.worker-count }}
         run: |
-          echo "mode=$MODE workers=$COUNT samples=$SAMPLES"
-          [ "$MODE" = "distributed" ] && [ "$COUNT" -ge 2 ] && [ "$SAMPLES" -gt 100 ] \
+          samples=$(($(wc -l < "$JTL") - 1))
+          echo "mode=$MODE workers=$COUNT samples=$samples"
+          [ "$MODE" = "distributed" ] && [ "$COUNT" -ge 2 ] && [ "$samples" -gt 100 ] \
             || { echo "::error::Distributed mode check failed"; exit 1; }
 
       # ------------------------------------------------------------------ tidy up
@@ -188,12 +189,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: validation-${{ github.run_number }}
+          name: validation-results-${{ github.run_number }}
           path: |
             results-local
             results-distributed
-            report-local
-            report-distributed
           if-no-files-found: ignore
 
       - name: Stop the target and workers
@@ -201,4 +200,75 @@ jobs:
         run: |
           [ -f "$RUNNER_TEMP/target.pid" ] && kill "$(cat "$RUNNER_TEMP/target.pid")" 2> /dev/null || true
           docker rm -f jmv-worker-1 jmv-worker-2 > /dev/null 2>&1 || true
-          rm -rf results-local results-distributed report-local report-distributed
+          rm -rf results-local results-distributed "$RUNNER_TEMP/validate-rmi"
+
+  # -------------------------------------------------------------- report and publish
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # pushes the reports to the gh-pages branch
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # the report action brings its own token
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: validation-results-${{ github.run_number }}
+          path: .
+
+      - name: "Local mode: report and publish"
+        id: local_report
+        uses: ./report
+        with:
+          jtl: results-local/results.jtl
+          test-plan: tests/plans/example.jmx
+          name: validate-local
+          environment: validation
+          threads: "10"
+          worker-count: ${{ needs.validate.outputs.local-workers }}
+          run-id: ${{ github.run_id }}-${{ github.run_attempt }}-local
+          max-error-pct: "1"
+          report-dir: report-local
+          notes: Validation run of ${{ github.sha }}
+          parameters: runner=${{ needs.validate.outputs.runner-name }}
+
+      - name: "Distributed mode: report and publish"
+        id: dist_report
+        if: inputs.distributed
+        uses: ./report
+        with:
+          jtl: results-distributed/results.jtl
+          test-plan: tests/plans/example.jmx
+          name: validate-distributed
+          environment: validation
+          threads: "5"
+          worker-count: ${{ needs.validate.outputs.dist-workers }}
+          run-id: ${{ github.run_id }}-${{ github.run_attempt }}-distributed
+          max-error-pct: "1"
+          report-dir: report-distributed
+          notes: Validation run of ${{ github.sha }}
+          parameters: runner=${{ needs.validate.outputs.runner-name }}
+
+      - name: Check the reports
+        env:
+          LOCAL: ${{ steps.local_report.outputs.samples }}
+          DIST: ${{ steps.dist_report.outputs.samples }}
+          DISTRIBUTED: ${{ inputs.distributed }}
+        run: |
+          echo "local samples=$LOCAL distributed samples=${DIST:-skipped}"
+          [ "$LOCAL" -gt 100 ] || { echo "::error::Local report check failed"; exit 1; }
+          if [ "$DISTRIBUTED" = "true" ]; then
+            [ "$DIST" -gt 100 ] || { echo "::error::Distributed report check failed"; exit 1; }
+          fi
+
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: validation-reports-${{ github.run_number }}
+          path: |
+            report-local
+            report-distributed
+          if-no-files-found: ignore

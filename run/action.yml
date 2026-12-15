@@ -47,11 +47,28 @@ inputs:
       Default: the runner's JMETER_CLIENT_RMI_PORT variable, else 60000.
     default: ""
   rmi-keystore:
-    description: "Distributed mode with RMI SSL: the rmi_keystore.jks, base64-encoded (pass a secret)."
+    description: >
+      Distributed mode: the rmi_keystore.jks for RMI SSL, base64-encoded (pass a secret).
+      RMI SSL is required in distributed mode unless insecure-rmi is true.
+    default: ""
+  rmi-keystore-file:
+    description: "Distributed mode: path to an rmi_keystore.jks on the runner, instead of rmi-keystore."
     default: ""
   rmi-keystore-password:
-    description: Password for rmi-keystore (pass a secret).
+    description: Password for the RMI keystore (pass a secret). Required with a keystore.
     default: ""
+  hide-hosts:
+    description: >
+      "true" keeps machine names and addresses out of what a public repo shows: worker
+      and runner addresses are masked in the job log, and hostnames in the .jtl become
+      generator-1, generator-2... "false" keeps the real ones. (JMeter's startup lines,
+      with this machine's IP, hostname and folders, are always left out of jmeter.log.)
+    default: "true"
+  insecure-rmi:
+    description: >
+      Distributed mode: "true" runs without RMI SSL. Anyone who can reach the workers'
+      ports can then run code on them, so only use it on a network you fully control.
+    default: "false"
 
 outputs:
   jtl:
@@ -125,7 +142,10 @@ runs:
         IN_CONTROLLER_HOST: ${{ inputs.controller-host }}
         IN_CLIENT_RMI_PORT: ${{ inputs.client-rmi-port }}
         RMI_KEYSTORE_B64: ${{ inputs.rmi-keystore }}
+        RMI_KEYSTORE_FILE: ${{ inputs.rmi-keystore-file }}
         RMI_KEYSTORE_PASSWORD: ${{ inputs.rmi-keystore-password }}
+        INSECURE_RMI: ${{ inputs.insecure-rmi }}
+        HIDE_HOSTS: ${{ inputs.hide-hosts }}
       run: bash "$GITHUB_ACTION_PATH/run-jmeter.sh"
 
 branding:

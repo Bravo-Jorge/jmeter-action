@@ -19,9 +19,10 @@ services:
       RMI_HOSTNAME: ${RMI_HOSTNAME:?set RMI_HOSTNAME to this machine's LAN IP}
       SERVER_PORT: ${SERVER_PORT:-1099}
       RMI_LOCALPORT: ${RMI_LOCALPORT:-50000}
-      KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:-changeit}
+      KEYSTORE_PASSWORD: ${KEYSTORE_PASSWORD:-}
+      ALLOW_INSECURE_RMI: ${ALLOW_INSECURE_RMI:-0}
       # Heap for the worker; raise for big thread counts.
       JVM_ARGS: ${WORKER_JVM_ARGS:--Xms1g -Xmx2g}
     volumes:
       - ./data:/data              # test data files, referenced as /data/<file>
-      - ./keystore:/keystore:ro   # optional: rmi_keystore.jks enables RMI SSL
+      - ./keystore:/keystore:ro   # rmi_keystore.jks for RMI SSL (required unless ALLOW_INSECURE_RMI=1)

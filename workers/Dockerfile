@@ -34,8 +34,12 @@ RUN set -eux; \
 
 ENV PATH=/opt/jmeter/bin:$PATH
 COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+RUN chmod 755 /entrypoint.sh \
+ && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin jmeter
 
 # Test data (CSV files etc.) goes here; reference it in plans as /data/<file>.
+# Files in data/ and keystore/ must be readable by uid 10001 (chmod o+r is enough).
 WORKDIR /data
+# Not root: a test plan can run commands, so keep them away from root in the container.
+USER jmeter
 ENTRYPOINT ["/entrypoint.sh"]
