@@ -7,6 +7,24 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Find Python 3.8+. Linux has python3; Windows installs usually only have python or py,
+# and the "python3" there can be the Microsoft Store stub, which runs nothing. So try
+# each one and keep the first that really runs.
+py=()
+for cand in "python3" "python" "py -3"; do
+  read -ra c <<< "$cand"
+  if command -v "${c[0]}" > /dev/null 2>&1 \
+     && "${c[@]}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' > /dev/null 2>&1; then
+    py=("${c[@]}"); break
+  fi
+done
+if [ ${#py[@]} -eq 0 ]; then
+  echo "::error::The report needs Python 3.8 or newer, and none was found (tried python3, python and py -3). Install it, or add actions/setup-python before this step."
+  exit 1
+fi
+# Test names and notes can hold any character; don't let a Windows code page choke on them.
+export PYTHONIOENCODING=utf-8 PYTHONUTF8=1
 tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/jmeter-report.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -48,7 +66,7 @@ done <<< "$PARAMETERS"
 build() {
   : > "$tmp/outputs"
   : > "$tmp/summary"
-  GITHUB_OUTPUT="$tmp/outputs" GITHUB_STEP_SUMMARY="$tmp/summary" python3 "$here/build_report.py" "${args[@]}"
+  GITHUB_OUTPUT="$tmp/outputs" GITHUB_STEP_SUMMARY="$tmp/summary" "${py[@]}" "$here/build_report.py" "${args[@]}"
 }
 
 finish() {
@@ -80,7 +98,19 @@ server="${GITHUB_SERVER_URL:-https://github.com}"
 url="$server/$REPO.git"
 basic="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
 echo "::add-mask::$basic"
-g() { git -c http.extraheader="AUTHORIZATION: basic $basic" "$@"; }
+# The token goes to git through the environment, not the command line, so other
+# processes on a shared runner can't read it from the process list. It's never written
+# to a git config file either. Git older than 2.31 can't read config from the
+# environment, so there it falls back to passing it on the command line.
+if [ "$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=jmeter.probe GIT_CONFIG_VALUE_0=yes git config --get jmeter.probe 2>/dev/null)" = "yes" ]; then
+  g() {
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
+      GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic" git "$@"
+  }
+else
+  echo "::warning::git $(git --version | cut -d' ' -f3) is older than 2.31; the token is passed on git's command line. Update git to avoid that."
+  g() { git -c http.extraheader="AUTHORIZATION: basic $basic" "$@"; }
+fi
 
 for attempt in 1 2 3 4 5 6; do
   rm -rf "$tmp/site"

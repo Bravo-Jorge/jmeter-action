@@ -279,6 +279,20 @@ In the repo that holds your plans:
 
 Only the `report` job gets `permissions: contents: write` (it's already in the example), so it can push to `gh-pages`. Keep it that way: don't move that permission to the top of the file, where the job on your runner would get it too. If your org blocks write permissions, an admin can allow them under **Settings → Actions → General → Workflow permissions**.
 
+### What the token can do, and a safe first publish
+
+The `report` job publishes with the workflow's own `GITHUB_TOKEN`, not a personal token. That token only works on this repository, stops working when the job ends, and can do only what the job's `permissions:` block allows. With `contents: write` it can push to this repo's branches; nothing else is granted (no issues, packages, workflows or other repos). The action uses it for one thing: adding a commit to the `pages-branch` (`gh-pages` by default). It never force-pushes and never touches any other branch.
+
+To check what the token really got, open a finished run, expand the report job's **Set up job** step, and look at **GITHUB_TOKEN Permissions**. It should list `Contents: write` and `Metadata: read`, and nothing else.
+
+To try publishing without risk, in this order:
+
+1. **No push at all.** Set `publish: "false"` on the report step. It builds the report and the job summary, and pushes nothing. Add an `actions/upload-artifact` step for `${{ steps.<id>.outputs.report-dir }}` to download the page and open it.
+2. **A throwaway branch.** Set `pages-branch: gh-pages-test`. The first run creates that branch; check its commit, then delete the branch.
+3. **The real thing.** Remove both settings.
+
+Don't give the report job a personal access token through `token:` unless you have to publish to another repository: a personal token usually reaches every repo you can, and doesn't expire with the job. Don't run the workflow on `pull_request_target` either, which hands a write token to code from forks.
+
 **Distributed mode needs RMI SSL**, because a worker runs whatever plan it's sent. Set up the keystore and the two repo secrets as described in the [README](../README.md#distributed-mode) before you fill in the **workers** box. Local mode needs none of this.
 
 ## 6. Run it and turn on the site
@@ -463,7 +477,8 @@ Notes:
 - **`jtl` is the file's name inside `jmeter-results/`.** `upload-artifact` keeps only the file name for a single file, so `results/results.jtl` downloads as `jmeter-results/results.jtl`.
 - **`test-plan` or `name`** decides which test the run belongs to in the history ([section 8](#8-more-than-one-test-plan)). If your workflow runs several plans, give each its own name.
 - **`threads`** and **`parameters`** are only labels on the report. The report can't know them from the `.jtl`, so pass what your test used. If your workflow has inputs for them, use those: `threads: ${{ inputs.threads }}`.
-- **The report job runs on GitHub's Ubuntu runner**, which your organization must allow. It needs no access to your network, only to GitHub. It doesn't run on Windows runners.
+- **The report job runs on GitHub's Ubuntu runner**, which your organization must allow. It needs no access to your network, only to GitHub.
+- **If your organization doesn't allow GitHub's runners**, the report can run on your Windows runner instead: `runs-on: [self-hosted, windows]`. It needs Git for Windows (the action's steps run in its Git Bash) and Python 3.8 or newer. The action looks for `python3`, then `python`, then `py -3`, and skips the `python3` stub that Windows ships for the Microsoft Store. To check the runner, run `bash -lc "python --version"` in CMD (`python3` usually isn't there on Windows, which is fine). If that prints a WSL or Linux message instead, `bash` is finding Windows' WSL bash first: put Git's `bin` folder (usually `C:\Program Files\Git\bin`) ahead of `System32` in the runner's PATH and restart the runner service. This hasn't been tried on a real Windows runner yet, so read the first run's log closely.
 - **`if: always()`** on the report job means a run with errors still gets a report. If the test job produced no `.jtl` at all, the download fails and there's no report, which is what you want.
 
 Then carry on from [section 6](#6-run-it-and-turn-on-the-site): run it once, turn on Pages, and read the report.
