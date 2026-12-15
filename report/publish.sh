@@ -38,6 +38,28 @@ if [ -z "$start" ] && [ -n "${GITHUB_WORKFLOW_REF:-}" ]; then
 fi
 [ "$start" = "none" ] && start=""
 
+# report-dir is emptied before the report is copied in, so make sure it can't point at
+# something that matters: not the workspace, the home folder or any folder above them,
+# and not a folder that already holds something other than an earlier report.
+check_report_dir() {
+  local d="$1" abs top
+  if [ -z "$d" ]; then
+    echo "::error::report-dir is empty. Set it to a folder of its own, such as jmeter-report."; exit 1
+  fi
+  abs="$(realpath -m -- "$d")"
+  for top in / "$HOME" "${GITHUB_WORKSPACE:-}" "${RUNNER_TEMP:-}" "$PWD"; do
+    [ -n "$top" ] || continue
+    top="$(realpath -m -- "$top")"
+    if [ "$abs" = "$top" ] || [[ "$top/" == "$abs/"* ]]; then
+      echo "::error::report-dir ($d) is $top or a folder above it, and would be wiped. Use a folder of its own, such as jmeter-report."; exit 1
+    fi
+  done
+  if [ -d "$abs" ] && [ -n "$(ls -A -- "$abs")" ] && [ ! -f "$abs/index.html" ]; then
+    echo "::error::report-dir ($d) already holds files that aren't a report, and would be wiped. Use an empty or new folder."; exit 1
+  fi
+}
+check_report_dir "$REPORT_DIR"
+
 args=(--jtl "$JTL" --site "$tmp/site" --run-id "$run_id" --keep "${KEEP:-0}" --title "$TITLE")
 [ -n "$PLAN" ] && args+=(--plan "$PLAN")
 [ -n "$NAME" ] && args+=(--name "$NAME")

@@ -154,3 +154,13 @@ Checks, the validation setup and the release rules are in **[docs/maintaining.md
 ## License
 
 [MIT No Attribution](LICENSE): use, copy, change and share it for anything, with no conditions, not even keeping the copyright notice.
+
+That covers every file in this repository, the report action's included (`build_report.py`, `publish.sh`, `charts.js`, `report.css`). All of it was written for this project: nothing third-party is copied in, and the report needs only Python's standard library, with no packages to install.
+
+Other software is downloaded when it runs, under its own license, and is never stored here:
+
+| What | When | License |
+|---|---|---|
+| Apache JMeter | `run` action, and the worker image | Apache 2.0 |
+| Eclipse Temurin Java | `run` action if Java is missing; the worker image's base | GPLv2 with Classpath Exception |
+| JMeter Plugins Manager, CMDRunner and any plugins you name | Worker image, only if you set `JMETER_PLUGINS` | Apache 2.0 (check each plugin you add) |
