@@ -4,6 +4,14 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 
 ## [Unreleased]
 
+### Security
+- Distributed mode needs RMI SSL. Workers won't start without a keystore, and `run` won't start a distributed test without one, unless you opt out with `ALLOW_INSECURE_RMI=1` and `insecure-rmi: true`. New `run` inputs `rmi-keystore-file` and `insecure-rmi`.
+- The keystore password is no longer written to `jmeter.log` or `docker logs`. It's passed in a `-q` properties file only the runner's user can read, there's no `changeit` default any more, and the decoded keystore is always cleaned up.
+- The worker container runs as a non-root user (uid 10001).
+- The example and validation workflows split into a read-only test job on the self-hosted runner and a GitHub-hosted publish job, with `persist-credentials: false`, so a test plan can't get a token that can push.
+- `validate.yml` only opens its test target to the network when `target_host` is set.
+- Machine details stay out of what a public repo shows. JMeter's startup lines (IP, hostname, folders, every `-J` value) are left out of `jmeter.log`. With the new `run` input `hide-hosts` (on by default), worker and runner addresses are masked in the job log, and hostnames in the `.jtl` become `generator-1`, `generator-2`... The validation report no longer lists its workers.
+
 ## [1.0.0] - 2026-12-14
 
 First release, validated end to end on a self-hosted runner (local and distributed mode).

@@ -9,7 +9,7 @@ For whoever looks after the actions: checks, releases and the rules that keep te
 | [`ci.yml`](../.github/workflows/ci.yml): unit tests, shellcheck, actionlint, and a real local JMeter run | GitHub-hosted runners | Every push and PR |
 | [`validate.yml`](../.github/workflows/validate.yml): local **and** distributed runs on real hardware, publishing to this repo's history | A self-hosted runner (label `jmeter`) | Before every release |
 
-`validate.yml` starts its own test target on the runner, so it never sends load anywhere else. By default it also starts two workers as Docker containers on the runner (that needs Docker). To test across the network and through firewalls, pass real workers in its `workers` input, plus `target_host` set to the runner's IP so the workers can reach the target.
+`validate.yml` starts its own test target on the runner, so it never sends load anywhere else. By default it also starts two workers as Docker containers on the runner, with a throwaway RMI keystore made for that run (that needs Docker and the JDK's `keytool`). Real workers use the `JMETER_RMI_KEYSTORE` and `JMETER_RMI_KEYSTORE_PASSWORD` secrets. The reports are published by a separate job on a GitHub-hosted runner, so the runner itself only ever gets read access. To test across the network and through firewalls, pass real workers in its `workers` input, plus `target_host` set to the runner's IP so the workers can reach the target.
 
 Run the unit tests locally with `python3 -m unittest discover -s tests -v`.
 
