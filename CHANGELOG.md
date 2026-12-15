@@ -4,6 +4,10 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 
 ## [Unreleased]
 
+### Added
+- Getting-started guide (`docs/getting-started.md`): forking, runner setup, property bindings in the `.jmx`, reading the report, several test plans.
+- `examples/starter-plan.jmx`, a starter plan with every setting read from a property.
+
 ### Security
 - Distributed mode needs RMI SSL. Workers won't start without a keystore, and `run` won't start a distributed test without one, unless you opt out with `ALLOW_INSECURE_RMI=1` and `insecure-rmi: true`. New `run` inputs `rmi-keystore-file` and `insecure-rmi`.
 - The keystore password is no longer written to `jmeter.log` or `docker logs`. It's passed in a `-q` properties file only the runner's user can read, there's no `changeit` default any more, and the decoded keystore is always cleaned up.
