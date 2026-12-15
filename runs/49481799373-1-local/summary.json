@@ -1,0 +1,85 @@
+{
+  "run_id": "49481799373-1-local",
+  "run_number": "1",
+  "name": "validate-local",
+  "plan": "tests/plans/example.jmx",
+  "environment": "home lab",
+  "threads": "10",
+  "notes": "Validation run of 0f2626f1499518d8636c66e3067b53a71256add1",
+  "parameters": {
+    "mode": "local",
+    "runner": "mac"
+  },
+  "started_ms": 1797317078628,
+  "duration_s": 29.4,
+  "samples": 1365,
+  "error_pct": 0.0,
+  "avg_ms": 2.0,
+  "p95_ms": 3.0,
+  "p99_ms": 3.0,
+  "throughput": 46.39,
+  "status": "pass",
+  "failures": [],
+  "max_error_pct": 1.0,
+  "ref": "main",
+  "sha": "0f2626f1499518d8636c66e3067b53a71256add1",
+  "commit_url": "https://github.com/Bravo-Jorge/jmeter-action/commit/0f2626f1499518d8636c66e3067b53a71256add1",
+  "run_url": "https://github.com/Bravo-Jorge/jmeter-action/actions/runs/49481799373",
+  "actor": "Bravo-Jorge",
+  "path": "runs/49481799373-1-local/",
+  "analysis": {
+    "start_ms": 1797317078628,
+    "end_ms": 1797317108050,
+    "duration_s": 29.4,
+    "total": {
+      "samples": 1365,
+      "errors": 0,
+      "error_pct": 0.0,
+      "avg_ms": 2.0,
+      "min_ms": 1,
+      "max_ms": 101,
+      "p50_ms": 2.0,
+      "p90_ms": 3.0,
+      "p95_ms": 3.0,
+      "p99_ms": 3.0,
+      "throughput": 46.39,
+      "received_kbps": 12.4
+    },
+    "labels": [
+      {
+        "samples": 1365,
+        "errors": 0,
+        "error_pct": 0.0,
+        "avg_ms": 2.0,
+        "min_ms": 1,
+        "max_ms": 101,
+        "p50_ms": 2.0,
+        "p90_ms": 3.0,
+        "p95_ms": 3.0,
+        "p99_ms": 3.0,
+        "throughput": 46.39,
+        "received_kbps": 12.4,
+        "label": "GET /"
+      }
+    ],
+    "errors": [],
+    "peak_threads": 10,
+    "generators": [
+      {
+        "samples": 1365,
+        "errors": 0,
+        "error_pct": 0.0,
+        "avg_ms": 2.0,
+        "min_ms": 1,
+        "max_ms": 101,
+        "p50_ms": 2.0,
+        "p90_ms": 3.0,
+        "p95_ms": 3.0,
+        "p99_ms": 3.0,
+        "throughput": 46.39,
+        "received_kbps": 12.4,
+        "label": "mac"
+      }
+    ]
+  }
+}

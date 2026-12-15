@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load test history</title>
+<link rel="stylesheet" href="assets/report.css">
+</head>
+<body>
+<main>
+
+<header class="top">
+  <div>
+    <h1>Load test history</h1>
+    <div class="meta"><span id="count"></span><span>Newest first in the table; click a point on a chart to open that run</span></div>
+  </div>
+  <a class="button" href="https://github.com/Bravo-Jorge/jmeter-action/actions/workflows/validate.yml">▶ Start a test</a>
+</header>
+
+<div class="toolbar">
+  <label>Test <select id="plan"></select></label>
+  <label>Chart range <select id="lastn">
+    <option value="10">Last 10 runs</option>
+    <option value="30" selected>Last 30 runs</option>
+    <option value="100">Last 100 runs</option>
+    <option value="0">All runs</option>
+  </select></label>
+</div>
+
+<div class="tiles" id="tiles"></div>
+
+<div class="grid-3">
+  <section class="card"><h2>p95 response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-p95"></div></section>
+  <section class="card"><h2>Throughput</h2><p class="sub">Requests per second, higher is better</p><div id="h-tp"></div></section>
+  <section class="card"><h2>Error rate</h2><p class="sub">Share of failed requests, lower is better</p><div id="h-err"></div></section>
+</div>
+
+<section class="card">
+  <h2>All runs</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th class="left">Run</th><th class="left">Started</th><th class="left">Test</th><th class="left">Environment</th>
+      <th class="left">Result</th><th>Threads</th><th>Duration</th><th>Samples</th><th>Req/s</th><th>Avg ms</th><th>p95 ms</th>
+      <th>Errors</th><th class="left">Commit</th><th class="left">By</th><th class="left">Notes</th></tr></thead>
+    <tbody id="runs"></tbody>
+  </table></div>
+</section>
+<noscript><p>Turn on JavaScript to see the charts and the table of runs.</p></noscript>
+
+</main>
+<script type="application/json" id="data">{"runs":[{"run_id":"49481799373-1-local","run_number":"1","name":"validate-local","plan":"tests/plans/example.jmx","environment":"home lab","threads":"10","notes":"Validation run of 0f2626f1499518d8636c66e3067b53a71256add1","parameters":{"mode":"local","runner":"mac"},"started_ms":1797317078628,"duration_s":29.4,"samples":1365,"error_pct":0.0,"avg_ms":2.0,"p95_ms":3.0,"p99_ms":3.0,"throughput":46.39,"status":"pass","failures":[],"max_error_pct":1.0,"ref":"main","sha":"0f2626f1499518d8636c66e3067b53a71256add1","commit_url":"https://github.com/Bravo-Jorge/jmeter-action/commit/0f2626f1499518d8636c66e3067b53a71256add1","run_url":"https://github.com/Bravo-Jorge/jmeter-action/actions/runs/49481799373","actor":"Bravo-Jorge","path":"runs/49481799373-1-local/"}]}</script>
+<script src="assets/charts.js"></script>
+<script>
+
+const D = JSON.parse(document.getElementById("data").textContent);
+const runs = D.runs.slice().sort((a, b) => a.started_ms - b.started_ms);
+const sel = document.getElementById("plan");
+const plans = [...new Set(runs.map((r) => r.name))].sort();
+sel.innerHTML = '<option value="">All tests</option>' + plans.map((p) => `<option>${Charts.escapeHtml(p)}</option>`).join("");
+try { const saved = localStorage.getItem("jmeter-history-plan"); if (saved && plans.includes(saved)) sel.value = saved; } catch (e) {}
+const lastN = document.getElementById("lastn");
+const day = (ms) => new Date(ms).toLocaleDateString([], {month: "short", day: "numeric"});
+const stamp = (ms) => new Date(ms).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+
+function delta(cur, prev, key, lowerIsBetter, fmt) {
+  if (!prev) return '<div class="delta">First run</div>';
+  const d = cur[key] - prev[key];
+  if (Math.abs(d) < 1e-9) return '<div class="delta">No change vs previous run</div>';
+  const better = lowerIsBetter ? d < 0 : d > 0;
+  const arrow = d > 0 ? "▲" : "▼";
+  const pct = prev[key] ? ` (${d > 0 ? "+" : ""}${(d / prev[key] * 100).toFixed(0)}%)` : "";
+  return `<div class="delta ${better ? "better" : "worse"}">${arrow} ${fmt(Math.abs(d))}${pct} vs previous run</div>`;
+}
+
+function render() {
+  try { localStorage.setItem("jmeter-history-plan", sel.value); } catch (e) {}
+  let list = runs.filter((r) => !sel.value || r.name === sel.value);
+  const tableList = list.slice().reverse();
+  const n = parseInt(lastN.value, 10);
+  if (n > 0) list = list.slice(-n);
+
+  const tiles = document.getElementById("tiles");
+  if (!list.length) { tiles.innerHTML = ""; }
+  else {
+    const cur = list[list.length - 1], prev = list[list.length - 2];
+    const ms = (v) => Math.round(v).toLocaleString() + " ms";
+    tiles.innerHTML = `
+      <div class="tile"><div class="label">Latest run</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
+        <div class="delta"><span class="badge ${cur.status}">${cur.status === "pass" ? "Passed" : "Failed"}</span> ${Charts.escapeHtml(stamp(cur.started_ms))}</div></div>
+      <div class="tile"><div class="label">p95 response time</div><div class="value">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, ms)}</div>
+      <div class="tile"><div class="label">Throughput</div><div class="value">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, (v) => Charts.compact(v) + " req/s")}</div>
+      <div class="tile"><div class="label">Error rate</div><div class="value">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts")}</div>`;
+  }
+
+  const x = list.map((r) => r.started_ms);
+  const xf = (v, i, short) => short ? day(v) : `Run #${list[i].run_number} · ${list[i].name} · ${stamp(v)}`;
+  const open = (i) => { window.location.href = list[i].path; };
+  const common = {x, xFormat: xf, markers: list.length <= 60, onClick: open, tableHeader: "Run"};
+  Charts.lineChart(document.getElementById("h-p95"), {...common, label: "p95 response time by run",
+    yFormat: (v) => Math.round(v).toLocaleString() + " ms",
+    series: [{name: "p95 response time", color: "var(--series-1)", values: list.map((r) => r.p95_ms)}]});
+  Charts.lineChart(document.getElementById("h-tp"), {...common, label: "Throughput by run",
+    yFormat: (v) => Charts.compact(v) + " req/s",
+    series: [{name: "Throughput", color: "var(--series-1)", values: list.map((r) => r.throughput)}]});
+  Charts.lineChart(document.getElementById("h-err"), {...common, label: "Error rate by run",
+    yFormat: (v) => v.toFixed(2) + " %", yTick: (v) => v + "%",
+    series: [{name: "Error rate", color: "var(--series-1)", values: list.map((r) => r.error_pct)}]});
+
+  const body = document.getElementById("runs");
+  body.innerHTML = tableList.length ? tableList.map((r) => `
+    <tr>
+      <td><a href="${Charts.escapeHtml(r.path)}">#${Charts.escapeHtml(r.run_number)}</a></td>
+      <td class="left">${Charts.escapeHtml(stamp(r.started_ms))}</td>
+      <td class="left">${Charts.escapeHtml(r.name)}</td>
+      <td class="left">${Charts.escapeHtml(r.environment || "—")}</td>
+      <td class="left"><span class="badge ${r.status}">${r.status === "pass" ? "Passed" : "Failed"}</span></td>
+      <td>${Charts.escapeHtml(r.threads ?? "—")}</td>
+      <td>${Math.round(r.duration_s).toLocaleString()} s</td>
+      <td>${r.samples.toLocaleString()}</td>
+      <td>${Charts.compact(r.throughput)}</td>
+      <td>${Math.round(r.avg_ms).toLocaleString()}</td>
+      <td>${Math.round(r.p95_ms).toLocaleString()}</td>
+      <td class="err-cell ${r.error_pct > 0 ? "has-errors" : ""}">${r.error_pct.toFixed(2)}%</td>
+      <td class="left">${r.commit_url ? `<a href="${Charts.escapeHtml(r.commit_url)}"><code>${Charts.escapeHtml(r.sha.slice(0, 7))}</code></a>` : "—"}</td>
+      <td class="left">${Charts.escapeHtml(r.actor || "—")}</td>
+      <td class="left wrap muted">${Charts.escapeHtml(r.notes || "")}</td>
+    </tr>`).join("") : '<tr><td colspan="15" class="left muted">No runs yet.</td></tr>';
+  document.getElementById("count").textContent = `${tableList.length} run${tableList.length === 1 ? "" : "s"}`;
+}
+sel.addEventListener("change", render);
+lastN.addEventListener("change", render);
+render();
+
+</script>
+</body>
+</html>
