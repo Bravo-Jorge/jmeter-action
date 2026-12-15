@@ -93,4 +93,4 @@ The `run` action passes each `properties` line to JMeter as `-Jkey=value`, and i
 | Thread Group → Duration (with "Specify thread lifetime" ticked) | `${__P(duration,60)}` |
 | HTTP Request Defaults → Server name | `${__P(host,example.com)}` |
 
-[`tests/plans/example.jmx`](../tests/plans/example.jmx) is a complete working example.
+[`examples/starter-plan.jmx`](../examples/starter-plan.jmx) is a complete working example. The [getting-started guide](getting-started.md#4-write-a-test-plan-property-bindings) has the full table, the XML, and the rules that trip people up.

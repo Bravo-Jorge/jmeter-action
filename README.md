@@ -21,10 +21,10 @@
 
 ## Quick start
 
-You need a repo with your `.jmx` test plans, and a Linux machine to run them on. It takes about 30 minutes the first time.
+You need a repo with your `.jmx` test plans, and a Linux machine to run them on. It takes about 30 minutes the first time. **New to this? Follow the [getting-started guide](docs/getting-started.md)**: forking, runner setup, which property goes in which JMeter field, and how to read the report.
 
 1. **Copy the workflow.** Put [`examples/load-test.yml`](examples/load-test.yml) in your repo as `.github/workflows/load-test.yml`.
-2. **Make your plan read its settings.** In JMeter, type `${__P(threads,10)}` instead of a fixed number of threads, and do the same for ramp-up, duration and host. [`tests/plans/example.jmx`](tests/plans/example.jmx) shows all of them.
+2. **Make your plan read its settings.** In JMeter, type `${__P(threads,10)}` instead of a fixed number of threads, and do the same for ramp-up, duration and host. [`examples/starter-plan.jmx`](examples/starter-plan.jmx) shows all of them, and the [guide](docs/getting-started.md#4-write-a-test-plan-property-bindings) lists what goes where.
 3. **Add a runner.** Go to **Settings → Actions → Runners → New self-hosted runner**, and give it the label `jmeter` when you configure it. ([Runner requirements](#self-hosted-runners))
 4. **Run it once.** Go to **Actions → Load test → Run workflow**. This creates the `gh-pages` branch that holds the history.
 5. **Turn on the site.** Go to **Settings → Pages → Deploy from a branch** and pick `gh-pages`, `/ (root)`. Its **▶ Start a test** button opens the Run form from then on.

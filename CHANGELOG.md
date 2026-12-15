@@ -4,6 +4,10 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 
 ## [Unreleased]
 
+### Added
+- Getting-started guide (`docs/getting-started.md`): forking, runner setup, property bindings in the `.jmx`, reading the report, several test plans.
+- `examples/starter-plan.jmx`, a starter plan with every setting read from a property.
+
 ## [1.0.0] - 2026-12-14
 
 First release, validated end to end on a self-hosted runner (local and distributed mode).
