@@ -8,6 +8,14 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 - Getting-started guide (`docs/getting-started.md`): forking, runner setup, property bindings in the `.jmx`, reading the report, several test plans.
 - `examples/starter-plan.jmx`, a starter plan with every setting read from a property.
 
+### Changed
+- Redesigned the report pages.
+  - History page: a card for each test with its latest result (p95, average, throughput, errors), change since its previous run and a p95 sparkline; an average response time trend chart next to p95; click a card to focus on that test. With all tests shown, the trend charts draw one line per test instead of mixing different plans into one line, and the headline tiles only appear for a single test.
+  - Trend charts and run charts draw the p95 and error-rate limits as dashed lines, and mark runs that broke their limits.
+  - Run report: a verdict banner at the top lists exactly which limit was broken; the tile for a broken limit is highlighted; the response-time chart is full width; errors move up when the run failed.
+  - Requests table: slowest p95 first, with a bar and the change in p95 against the previous run of the same test.
+- `history.json` entries gain a `max_p95_ms` field. Older entries without it still load.
+
 ## [1.0.0] - 2026-12-14
 
 First release, validated end to end on a self-hosted runner (local and distributed mode).

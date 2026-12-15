@@ -248,13 +248,15 @@ def page(title: str, body: str, data: dict, script: str, asset_prefix: str) -> s
 RUN_SCRIPT = r"""
 const D = JSON.parse(document.getElementById("data").textContent);
 const T = D.timeline;
+const L = D.limits || {};
 const t0 = T.t[0];
 const clock = (ms) => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
 const elapsed = (ms) => { const s = Math.round((ms - t0) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const xf = (v, i, short) => short ? elapsed(v) : clock(v) + "  (+" + elapsed(v) + ")";
 const ms = (v) => Math.round(v).toLocaleString() + " ms";
 Charts.lineChart(document.getElementById("c-rt"), {
-  x: T.t, xFormat: xf, yFormat: ms, tableHeader: "Time", label: "Response time over the run",
+  x: T.t, xFormat: xf, yFormat: ms, tableHeader: "Time", label: "Response time over the run", height: 280,
+  refLines: [{name: "p95 limit", value: L.max_p95_ms}],
   series: [{name: "p95", color: "var(--series-1)", values: T.p95}, {name: "Average", color: "var(--series-2)", values: T.avg}],
 });
 Charts.lineChart(document.getElementById("c-tp"), {
@@ -273,64 +275,127 @@ const D = JSON.parse(document.getElementById("data").textContent);
 const runs = D.runs.slice().sort((a, b) => a.started_ms - b.started_ms);
 const sel = document.getElementById("plan");
 const plans = [...new Set(runs.map((r) => r.name))].sort();
+// Colour follows the test, never its rank: a test keeps its slot whatever the filter shows.
+const color = (name) => `var(--series-${(plans.indexOf(name) % 8) + 1})`;
 sel.innerHTML = '<option value="">All tests</option>' + plans.map((p) => `<option>${Charts.escapeHtml(p)}</option>`).join("");
-try { const saved = localStorage.getItem("jmeter-history-plan"); if (saved && plans.includes(saved)) sel.value = saved; } catch (e) {}
+try { const saved = localStorage.getItem("jmeter-history-plan"); if (saved !== null && (saved === "" || plans.includes(saved))) sel.value = saved; } catch (e) {}
 const lastN = document.getElementById("lastn");
 const day = (ms) => new Date(ms).toLocaleDateString([], {month: "short", day: "numeric"});
 const stamp = (ms) => new Date(ms).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
+const badge = (r) => `<span class="badge ${r.status}"${r.failures && r.failures.length ? ` title="${Charts.escapeHtml(r.failures.join("; "))}"` : ""}>${r.status === "pass" ? "Passed" : "Failed"}</span>`;
+const msf = (v) => Math.round(v).toLocaleString() + " ms";
+const rpsf = (v) => Charts.compact(v) + " req/s";
+const pctf = (v) => v.toFixed(2) + " %";
 
-function delta(cur, prev, key, lowerIsBetter, fmt) {
-  if (!prev) return '<div class="delta">First run</div>';
+function ago(ms) {
+  const s = (Date.now() - ms) / 1000;
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  if (s < 86400 * 1.5) return "yesterday";
+  if (s < 86400 * 45) return Math.round(s / 86400) + " days ago";
+  return day(ms);
+}
+
+function delta(cur, prev, key, lowerIsBetter, fmt, short) {
+  if (!prev) return `<div class="delta">${short ? "First run" : "First run of this test"}</div>`;
   const d = cur[key] - prev[key];
-  if (Math.abs(d) < 1e-9) return '<div class="delta">No change vs previous run</div>';
+  if (Math.abs(d) < 1e-9) return `<div class="delta">${short ? "No change" : "No change vs previous run"}</div>`;
   const better = lowerIsBetter ? d < 0 : d > 0;
   const arrow = d > 0 ? "▲" : "▼";
-  const pct = prev[key] ? ` (${d > 0 ? "+" : ""}${(d / prev[key] * 100).toFixed(0)}%)` : "";
-  return `<div class="delta ${better ? "better" : "worse"}">${arrow} ${fmt(Math.abs(d))}${pct} vs previous run</div>`;
+  const rel = prev[key] ? d / prev[key] * 100 : null;
+  if (rel !== null && Math.abs(rel) < 1) return `<div class="delta">${short ? "≈ same" : "About the same as previous run"}</div>`;
+  const pct = rel !== null ? ` (${d > 0 ? "+" : ""}${rel.toFixed(0)}%)` : "";
+  return `<div class="delta ${better ? "better" : "worse"}">${arrow} ${short ? pct.trim().replace(/[()]/g, "") || fmt(Math.abs(d)) : fmt(Math.abs(d)) + pct + " vs previous run"}</div>`;
+}
+
+// One card per test: how each .jmx is doing now, and its p95 over the last runs.
+function renderCards() {
+  const box = document.getElementById("tests");
+  box.innerHTML = plans.map((p) => {
+    const mine = runs.filter((r) => r.name === p);
+    const cur = mine[mine.length - 1], prev = mine[mine.length - 2];
+    const env = cur.environment ? ` · ${Charts.escapeHtml(cur.environment)}` : "";
+    return `<button type="button" class="test-card" data-plan="${Charts.escapeHtml(p)}" aria-pressed="${(sel.value || (plans.length === 1 ? plans[0] : "")) === p}">
+      <div class="tc-head">${plans.length > 1 ? `<span class="swatch" style="background:${color(p)}"></span>` : ""}
+        <span class="tc-name">${Charts.escapeHtml(p)}</span>${badge(cur)}</div>
+      <div class="tc-meta">Run #${Charts.escapeHtml(cur.run_number)} · ${Charts.escapeHtml(ago(cur.started_ms))}${env} · ${mine.length} run${mine.length === 1 ? "" : "s"}</div>
+      <div class="tc-stats">
+        <div><div class="k">p95</div><div class="v">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf, true)}</div>
+        <div><div class="k">Average</div><div class="v">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf, true)}</div>
+        <div><div class="k">Throughput</div><div class="v">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, rpsf, true)}</div>
+        <div><div class="k">Errors</div><div class="v">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts", true)}</div>
+      </div>
+      <div class="tc-spark"><span class="sp"></span><span>p95, last ${Math.min(mine.length, 20)} run${mine.length === 1 ? "" : "s"}</span></div>
+    </button>`;
+  }).join("") || '<p class="hint">No runs yet.</p>';
+  box.querySelectorAll(".test-card").forEach((card) => {
+    const mine = runs.filter((r) => r.name === card.dataset.plan).slice(-20);
+    Charts.sparkline(card.querySelector(".sp"), mine.map((r) => r.p95_ms),
+      {color: plans.length > 1 ? color(card.dataset.plan) : "var(--series-1)", failed: mine.map((r) => r.status === "fail"),
+       label: `p95 of ${card.dataset.plan} over its last runs`});
+    card.addEventListener("click", () => { sel.value = sel.value === card.dataset.plan ? "" : card.dataset.plan; render(); });
+  });
 }
 
 function render() {
   try { localStorage.setItem("jmeter-history-plan", sel.value); } catch (e) {}
-  let list = runs.filter((r) => !sel.value || r.name === sel.value);
+  renderCards();
+  const chosen = sel.value || (plans.length === 1 ? plans[0] : "");
+  let list = runs.filter((r) => !chosen || r.name === chosen);
   const tableList = list.slice().reverse();
   const n = parseInt(lastN.value, 10);
   if (n > 0) list = list.slice(-n);
+  const single = !!chosen;
 
+  // Headline tiles only make sense for one test: comparing a checkout run with a search run says nothing.
   const tiles = document.getElementById("tiles");
-  if (!list.length) { tiles.innerHTML = ""; }
+  if (!single || !list.length) { tiles.innerHTML = ""; }
   else {
     const cur = list[list.length - 1], prev = list[list.length - 2];
-    const ms = (v) => Math.round(v).toLocaleString() + " ms";
     tiles.innerHTML = `
-      <div class="tile"><div class="label">Latest run</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
-        <div class="delta"><span class="badge ${cur.status}">${cur.status === "pass" ? "Passed" : "Failed"}</span> ${Charts.escapeHtml(stamp(cur.started_ms))}</div></div>
-      <div class="tile"><div class="label">p95 response time</div><div class="value">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, ms)}</div>
-      <div class="tile"><div class="label">Throughput</div><div class="value">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, (v) => Charts.compact(v) + " req/s")}</div>
+      <div class="tile"><div class="label">Latest run of ${Charts.escapeHtml(cur.name)}</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
+        <div class="delta">${badge(cur)} ${Charts.escapeHtml(stamp(cur.started_ms))}</div></div>
+      <div class="tile"><div class="label">p95 response time</div><div class="value">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf)}</div>
+      <div class="tile"><div class="label">Average response time</div><div class="value">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf)}</div>
+      <div class="tile"><div class="label">Throughput</div><div class="value">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, rpsf)}</div>
       <div class="tile"><div class="label">Error rate</div><div class="value">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts")}</div>`;
   }
 
+  const hint = document.getElementById("trend-hint");
+  hint.textContent = single
+    ? `Trends for ${chosen}. Click a point to open that run; ✕ marks a run that broke its limits.`
+    : (plans.length > 1 ? "One line per test, so different test plans are never mixed. Pick a test above to see its limits and headline numbers." : "");
+
   const x = list.map((r) => r.started_ms);
-  const xf = (v, i, short) => short ? day(v) : `Run #${list[i].run_number} · ${list[i].name} · ${stamp(v)}`;
+  const xf = (v, i, short) => short ? day(v) : `${list[i].name} · run #${list[i].run_number} · ${stamp(v)}`;
   const open = (i) => { window.location.href = list[i].path; };
-  const common = {x, xFormat: xf, markers: list.length <= 60, onClick: open, tableHeader: "Run"};
+  const failed = list.map((r) => r.status === "fail");
+  const latest = list[list.length - 1] || {};
+  const tests = single ? [chosen] : plans.filter((p) => list.some((r) => r.name === p));
+  // Several tests share one time axis; each test is its own line, drawn through the other tests' runs.
+  const seriesFor = (key) => tests.map((p) => ({
+    name: single ? {p95_ms: "p95 response time", avg_ms: "Average response time", throughput: "Throughput", error_pct: "Error rate"}[key] : p,
+    color: single ? "var(--series-1)" : color(p),
+    values: list.map((r) => r.name === p ? r[key] : null),
+  }));
+  const common = {x, xFormat: xf, markers: list.length <= 60, onClick: open, tableHeader: "Run", failed, connectGaps: !single};
   Charts.lineChart(document.getElementById("h-p95"), {...common, label: "p95 response time by run",
-    yFormat: (v) => Math.round(v).toLocaleString() + " ms",
-    series: [{name: "p95 response time", color: "var(--series-1)", values: list.map((r) => r.p95_ms)}]});
+    yFormat: msf, refLines: single ? [{name: "Limit", value: latest.max_p95_ms}] : [], series: seriesFor("p95_ms")});
+  Charts.lineChart(document.getElementById("h-avg"), {...common, label: "Average response time by run",
+    yFormat: msf, series: seriesFor("avg_ms")});
   Charts.lineChart(document.getElementById("h-tp"), {...common, label: "Throughput by run",
-    yFormat: (v) => Charts.compact(v) + " req/s",
-    series: [{name: "Throughput", color: "var(--series-1)", values: list.map((r) => r.throughput)}]});
+    yFormat: rpsf, series: seriesFor("throughput")});
   Charts.lineChart(document.getElementById("h-err"), {...common, label: "Error rate by run",
-    yFormat: (v) => v.toFixed(2) + " %", yTick: (v) => v + "%",
-    series: [{name: "Error rate", color: "var(--series-1)", values: list.map((r) => r.error_pct)}]});
+    yFormat: pctf, yTick: (v) => v + "%", refLines: single ? [{name: "Limit", value: latest.max_error_pct}] : [], series: seriesFor("error_pct")});
 
   const body = document.getElementById("runs");
   body.innerHTML = tableList.length ? tableList.map((r) => `
-    <tr>
+    <tr class="${r.status === "fail" ? "failed-run" : ""}">
       <td><a href="${Charts.escapeHtml(r.path)}">#${Charts.escapeHtml(r.run_number)}</a></td>
       <td class="left">${Charts.escapeHtml(stamp(r.started_ms))}</td>
-      <td class="left">${Charts.escapeHtml(r.name)}</td>
+      <td class="left">${plans.length > 1 ? `<span class="dot-swatch" style="background:${color(r.name)}"></span>` : ""}${Charts.escapeHtml(r.name)}</td>
       <td class="left">${Charts.escapeHtml(r.environment || "—")}</td>
-      <td class="left"><span class="badge ${r.status}">${r.status === "pass" ? "Passed" : "Failed"}</span></td>
+      <td class="left">${badge(r)}</td>
       <td>${Charts.escapeHtml(r.threads ?? "—")}</td>
       <td>${Math.round(r.duration_s).toLocaleString()} s</td>
       <td>${r.samples.toLocaleString()}</td>
@@ -342,7 +407,8 @@ function render() {
       <td class="left">${Charts.escapeHtml(r.actor || "—")}</td>
       <td class="left wrap muted">${Charts.escapeHtml(r.notes || "")}</td>
     </tr>`).join("") : '<tr><td colspan="15" class="left muted">No runs yet.</td></tr>';
-  document.getElementById("count").textContent = `${tableList.length} run${tableList.length === 1 ? "" : "s"}`;
+  document.getElementById("count").textContent = `${runs.length} run${runs.length === 1 ? "" : "s"} of ${plans.length} test${plans.length === 1 ? "" : "s"}`;
+  document.getElementById("table-count").textContent = single ? `${tableList.length} run${tableList.length === 1 ? "" : "s"} of ${chosen}, newest first` : "Newest first";
 }
 sel.addEventListener("change", render);
 lastN.addEventListener("change", render);
@@ -350,42 +416,98 @@ render();
 """
 
 
-def stat_tile(label: str, value: str, unit: str = "", sub: str = "") -> str:
+def stat_tile(label: str, value: str, unit: str = "", sub: str = "", limit: str = "", breach: bool = False) -> str:
     unit_html = f"<small>{esc(unit)}</small>" if unit else ""
     sub_html = f'<div class="delta">{sub}</div>' if sub else ""
-    return f'<div class="tile"><div class="label">{esc(label)}</div><div class="value">{esc(value)}{unit_html}</div>{sub_html}</div>'
+    limit_html = f'<div class="limit">{"✕ " if breach else ""}{esc(limit)}</div>' if limit else ""
+    cls = "tile breach" if breach else "tile"
+    return (f'<div class="{cls}"><div class="label">{esc(label)}</div><div class="value">{esc(value)}{unit_html}</div>'
+            f'{sub_html}{limit_html}</div>')
 
 
-def label_rows(stats: dict, total: dict) -> str:
-    def row(s: dict, name: str, cls: str = "") -> str:
+def stat_cells(s: dict) -> str:
+    err_cls = "err-cell has-errors" if s["errors"] else "err-cell"
+    return (
+        f'<td>{fmt_num(s["samples"])}</td>'
+        f'<td class="{err_cls}">{s["error_pct"]:.2f}%</td>'
+        f'<td>{fmt_num(s["throughput"], 2)}</td>'
+        f'<td>{fmt_num(s["avg_ms"])}</td>'
+        f'<td>{fmt_num(s["min_ms"])}</td>'
+        f'<td>{fmt_num(s["p50_ms"])}</td>'
+        f'<td>{fmt_num(s["p90_ms"])}</td>'
+        f'<td>{fmt_num(s["p95_ms"])}</td>'
+        f'<td>{fmt_num(s["p99_ms"])}</td>'
+        f'<td>{fmt_num(s["max_ms"])}</td>'
+        f'<td>{fmt_num(s["received_kbps"], 1)}</td>'
+    )
+
+
+def label_rows(stats: list, total: dict, total_name: str = "All requests") -> str:
+    rows = "".join(f'<tr><td class="left">{esc(s["label"])}</td>{stat_cells(s)}</tr>' for s in stats)
+    return rows + f'<tr class="total"><td class="left">{esc(total_name)}</td>{stat_cells(total)}</tr>'
+
+
+def p95_change(cur: float, before: float | None) -> str:
+    """Cell content for a request's p95 against the previous run of the same test."""
+    if before is None:
+        return '<span class="delta flat">new</span>'
+    d = cur - before
+    # Under 5% or 5 ms is noise between two runs, not a change worth colouring.
+    if abs(d) < max(5.0, 0.05 * before):
+        return '<span class="delta flat">≈ same</span>'
+    pct = f" ({d / before * 100:+.0f}%)" if before else ""
+    cls = "worse" if d > 0 else "better"
+    arrow = "▲" if d > 0 else "▼"
+    return f'<span class="delta {cls}">{arrow} {abs(d):,.0f} ms{pct}</span>'
+
+
+def request_rows(stats: list, total: dict, prev_labels: dict | None) -> str:
+    """Requests, slowest p95 first, with a bar for the p95 and its change since the previous run."""
+    top = max((s["p95_ms"] for s in stats), default=0) or 1
+    out = []
+    for s in sorted(stats, key=lambda s: (-s["p95_ms"], s["label"])):
+        width = max(2, round(s["p95_ms"] / top * 100))
+        bar = f'<div class="bar"><span class="track"><i style="width:{width}%"></i></span>{fmt_num(s["p95_ms"])}</div>'
+        change = ""
+        if prev_labels is not None:
+            change = f'<td>{p95_change(s["p95_ms"], prev_labels.get(s["label"]))}</td>'
         err_cls = "err-cell has-errors" if s["errors"] else "err-cell"
-        return (
-            f'<tr class="{cls}"><td class="left">{esc(name)}</td>'
-            f'<td>{fmt_num(s["samples"])}</td>'
-            f'<td class="{err_cls}">{s["error_pct"]:.2f}%</td>'
-            f'<td>{fmt_num(s["throughput"], 2)}</td>'
-            f'<td>{fmt_num(s["avg_ms"])}</td>'
-            f'<td>{fmt_num(s["min_ms"])}</td>'
-            f'<td>{fmt_num(s["p50_ms"])}</td>'
-            f'<td>{fmt_num(s["p90_ms"])}</td>'
-            f'<td>{fmt_num(s["p95_ms"])}</td>'
-            f'<td>{fmt_num(s["p99_ms"])}</td>'
-            f'<td>{fmt_num(s["max_ms"])}</td>'
-            f'<td>{fmt_num(s["received_kbps"], 1)}</td></tr>'
+        out.append(
+            f'<tr><td class="left">{esc(s["label"])}</td>'
+            f'<td class="bar-cell">{bar}</td>{change}'
+            f'<td>{fmt_num(s["samples"])}</td><td class="{err_cls}">{s["error_pct"]:.2f}%</td>'
+            f'<td>{fmt_num(s["throughput"], 2)}</td><td>{fmt_num(s["avg_ms"])}</td><td>{fmt_num(s["min_ms"])}</td>'
+            f'<td>{fmt_num(s["p50_ms"])}</td><td>{fmt_num(s["p90_ms"])}</td><td>{fmt_num(s["p99_ms"])}</td>'
+            f'<td>{fmt_num(s["max_ms"])}</td><td>{fmt_num(s["received_kbps"], 1)}</td></tr>'
         )
-    return "".join(row(s, s["label"]) for s in stats) + row(total, "All requests", "total")
+    t = total
+    change = ""
+    if prev_labels is not None:
+        change = f'<td>{p95_change(t["p95_ms"], prev_labels.get("__total__"))}</td>'
+    err_cls = "err-cell has-errors" if t["errors"] else "err-cell"
+    out.append(
+        f'<tr class="total"><td class="left">All requests</td><td>{fmt_num(t["p95_ms"])}</td>{change}'
+        f'<td>{fmt_num(t["samples"])}</td><td class="{err_cls}">{t["error_pct"]:.2f}%</td>'
+        f'<td>{fmt_num(t["throughput"], 2)}</td><td>{fmt_num(t["avg_ms"])}</td><td>{fmt_num(t["min_ms"])}</td>'
+        f'<td>{fmt_num(t["p50_ms"])}</td><td>{fmt_num(t["p90_ms"])}</td><td>{fmt_num(t["p99_ms"])}</td>'
+        f'<td>{fmt_num(t["max_ms"])}</td><td>{fmt_num(t["received_kbps"], 1)}</td></tr>'
+    )
+    return "".join(out)
 
 
-def build_run_page(run: dict, a: dict, previous: dict | None) -> str:
+def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict | None = None) -> str:
     t = a["total"]
-    status_badge = f'<span class="badge {run["status"]}">{"Passed" if run["status"] == "pass" else "Failed"}</span>'
+    failed = run["status"] == "fail"
+    status_badge = f'<span class="badge {run["status"]}">{"Failed" if failed else "Passed"}</span>'
     started = dt.datetime.fromtimestamp(a["start_ms"] / 1000, dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    max_err = run.get("max_error_pct")
+    max_p95 = run.get("max_p95_ms")
 
     def vs(key: str, lower_better: bool, fmt) -> str:
         if not previous:
             return "First run of this test"
         d = run[key] - previous[key]
-        if abs(d) < 1e-9:
+        if abs(d) < 1e-9 or fmt(abs(d)) == fmt(0):
             return "No change vs previous run"
         better = d < 0 if lower_better else d > 0
         arrow = "▲" if d > 0 else "▼"
@@ -411,10 +533,28 @@ def build_run_page(run: dict, a: dict, previous: dict | None) -> str:
         meta_bits.append("<span>Parameters <b>" + esc(", ".join(f"{k}={v}" for k, v in run["parameters"].items())) + "</b></span>")
 
     notes = f'<p class="sub" style="margin-top:8px">{esc(run["notes"])}</p>' if run.get("notes") else ""
-    threshold = run.get("max_error_pct")
-    verdict = ""
-    if threshold is not None:
-        verdict = f"Limit {threshold:g}%"
+
+    # The verdict first: did it pass, and if not, exactly which limit it broke.
+    limits = []
+    if max_p95 is not None:
+        limits.append(f"p95 under {max_p95:g} ms")
+    if max_err is not None:
+        limits.append(f"errors under {max_err:g}%")
+    if failed:
+        items = "".join(f"<li>{esc(f)}</li>" for f in run.get("failures", []))
+        verdict = f"""
+<section class="verdict fail" role="status">
+  <div class="icon" aria-hidden="true">✕</div>
+  <div><h2>Failed its limits</h2><ul>{items}</ul></div>
+</section>"""
+    elif limits:
+        verdict = f"""
+<section class="verdict pass" role="status">
+  <div class="icon" aria-hidden="true">✓</div>
+  <div><h2>Passed its limits</h2><p>Limits: {esc(" and ".join(limits))}.</p></div>
+</section>"""
+    else:
+        verdict = ""
 
     errors_html = ""
     if a["errors"]:
@@ -426,7 +566,7 @@ def build_run_page(run: dict, a: dict, previous: dict | None) -> str:
         errors_html = f"""
 <section class="card">
   <h2>Errors</h2>
-  <p class="sub">The most common failures, grouped by response code and message.</p>
+  <p class="sub">{fmt_num(t["errors"])} failed requests, grouped by response code and message. Most common first.</p>
   <div class="table-wrap"><table>
     <thead><tr><th class="left">Code</th><th class="left">Message</th><th class="left">First seen on</th><th>Count</th><th>Share of errors</th></tr></thead>
     <tbody>{rows}</tbody>
@@ -435,7 +575,6 @@ def build_run_page(run: dict, a: dict, previous: dict | None) -> str:
 
     gens_html = ""
     if len(a.get("generators", [])) > 1:
-        gen_rows = label_rows(a["generators"], t).replace("All requests", "All generators")
         gens_html = f"""
 <section class="card">
   <h2>Load generators</h2>
@@ -443,10 +582,20 @@ def build_run_page(run: dict, a: dict, previous: dict | None) -> str:
   <div class="table-wrap"><table>
     <thead><tr><th class="left">Worker</th><th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg</th><th>Min</th>
       <th>p50</th><th>p90</th><th>p95</th><th>p99</th><th>Max</th><th>KB/s in</th></tr></thead>
-    <tbody>{gen_rows}</tbody>
+    <tbody>{label_rows(a["generators"], t, "All generators")}</tbody>
   </table></div>
 </section>"""
 
+    change_head = f'<th>p95 vs run #{esc(previous["run_number"])}</th>' if prev_labels is not None and previous else ""
+    if prev_labels is not None and not previous:
+        change_head = "<th>p95 change</th>"
+    req_sub = "Every sampler in the plan, slowest p95 first. Times in milliseconds."
+    if prev_labels is not None:
+        req_sub += " Changes under 5% (or 5 ms) count as the same."
+
+    p95_breach = max_p95 is not None and t["p95_ms"] > max_p95
+    err_breach = max_err is not None and t["error_pct"] > max_err
+    bucket = a["timeline"]["bucket_s"]
     body = f"""
 <header class="top">
   <div>
@@ -456,36 +605,53 @@ def build_run_page(run: dict, a: dict, previous: dict | None) -> str:
     {notes}
   </div>
 </header>
-
+{verdict}
 <div class="tiles">
-  {stat_tile("Requests", fmt_num(t["samples"]), "", f'{fmt_num(t["throughput"], 1)} req/s average')}
-  {stat_tile("p95 response time", fmt_num(t["p95_ms"]), "ms", vs("p95_ms", True, lambda v: f"{v:,.0f} ms"))}
-  {stat_tile("Average response time", fmt_num(t["avg_ms"]), "ms", vs("avg_ms", True, lambda v: f"{v:,.0f} ms"))}
+  {stat_tile("p95 response time", fmt_num(t["p95_ms"]), "ms", vs("p95_ms", True, lambda v: f"{v:,.0f} ms"),
+             f"Limit {max_p95:g} ms" if max_p95 is not None else "", p95_breach)}
+  {stat_tile("Error rate", f'{t["error_pct"]:.2f}', "%", vs("error_pct", True, lambda v: f"{v:.2f} pts"),
+             f"Limit {max_err:g}%" if max_err is not None else "", err_breach)}
   {stat_tile("Throughput", fmt_num(t["throughput"], 1), "req/s", vs("throughput", False, lambda v: f"{v:,.1f} req/s"))}
-  {stat_tile("Error rate", f'{t["error_pct"]:.2f}', "%", verdict or vs("error_pct", True, lambda v: f"{v:.2f} pts"))}
+  {stat_tile("Average response time", fmt_num(t["avg_ms"]), "ms", vs("avg_ms", True, lambda v: f"{v:,.0f} ms"))}
+  {stat_tile("Requests", fmt_num(t["samples"]), "", f'{fmt_num(t["errors"])} failed')}
 </div>
 
+<section class="card"><h2>Response time</h2><p class="sub">Per {bucket:g}-second window{", with the p95 limit" if max_p95 is not None else ""}</p><div id="c-rt"></div></section>
 <div class="grid-2">
-  <section class="card"><h2>Response time</h2><p class="sub">Per {a['timeline']['bucket_s']:g}-second window</p><div id="c-rt"></div></section>
-  <section class="card"><h2>Throughput and errors</h2><p class="sub">Per {a['timeline']['bucket_s']:g}-second window</p><div id="c-tp"></div></section>
+  <section class="card"><h2>Throughput and errors</h2><p class="sub">Per {bucket:g}-second window</p><div id="c-tp"></div></section>
+  <section class="card"><h2>Active threads</h2><p class="sub">Virtual users across all load generators</p><div id="c-th"></div></section>
 </div>
 <div class="section-gap"></div>
-<section class="card"><h2>Active threads</h2><p class="sub">Virtual users running at each point, across all load generators</p><div id="c-th"></div></section>
-
+{errors_html if failed else ""}
 <section class="card">
   <h2>Requests</h2>
-  <p class="sub">Every sampler in the plan. Times in milliseconds.</p>
+  <p class="sub">{req_sub}</p>
   <div class="table-wrap"><table>
-    <thead><tr><th class="left">Request</th><th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg</th><th>Min</th>
-      <th>p50</th><th>p90</th><th>p95</th><th>p99</th><th>Max</th><th>KB/s in</th></tr></thead>
-    <tbody>{label_rows(a["labels"], t)}</tbody>
+    <thead><tr><th class="left">Request</th><th>p95</th>{change_head}<th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg</th><th>Min</th>
+      <th>p50</th><th>p90</th><th>p99</th><th>Max</th><th>KB/s in</th></tr></thead>
+    <tbody>{request_rows(a["labels"], t, prev_labels)}</tbody>
   </table></div>
 </section>
-{errors_html}
+{"" if failed else errors_html}
 {gens_html}
 <footer>Raw results are attached to the Actions run as an artifact. Report built {esc(dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))}.</footer>
 """
-    return page(f"{run['name']} · run #{run['run_number']}", body, {"timeline": a["timeline"]}, RUN_SCRIPT, "../../")
+    data = {"timeline": a["timeline"], "limits": {"max_p95_ms": max_p95, "max_error_pct": max_err}}
+    return page(f"{run['name']} · run #{run['run_number']}", body, data, RUN_SCRIPT, "../../")
+
+
+def previous_label_p95(site: Path, previous: dict | None) -> dict | None:
+    """p95 per request of the previous run of the same test, from its summary.json (None if not available)."""
+    if not previous:
+        return None
+    try:
+        summary = json.loads((site / previous["path"] / "summary.json").read_text())
+        analysis = summary["analysis"]
+        out = {lbl["label"]: lbl["p95_ms"] for lbl in analysis["labels"]}
+        out["__total__"] = analysis["total"]["p95_ms"]
+        return out
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
 
 
 def build_history_page(runs: list[dict], title: str, start_url: str | None) -> str:
@@ -494,10 +660,13 @@ def build_history_page(runs: list[dict], title: str, start_url: str | None) -> s
 <header class="top">
   <div>
     <h1>{esc(title)}</h1>
-    <div class="meta"><span id="count"></span><span>Newest first in the table; click a point on a chart to open that run</span></div>
+    <div class="meta"><span id="count"></span></div>
   </div>
   {start_btn}
 </header>
+
+<h2 class="section-title">Tests</h2>
+<div class="tests" id="tests"></div>
 
 <div class="toolbar">
   <label>Test <select id="plan"></select></label>
@@ -508,17 +677,20 @@ def build_history_page(runs: list[dict], title: str, start_url: str | None) -> s
     <option value="0">All runs</option>
   </select></label>
 </div>
+<p class="hint" id="trend-hint"></p>
 
 <div class="tiles" id="tiles"></div>
 
-<div class="grid-3">
+<div class="grid-2 trends">
   <section class="card"><h2>p95 response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-p95"></div></section>
+  <section class="card"><h2>Average response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-avg"></div></section>
   <section class="card"><h2>Throughput</h2><p class="sub">Requests per second, higher is better</p><div id="h-tp"></div></section>
   <section class="card"><h2>Error rate</h2><p class="sub">Share of failed requests, lower is better</p><div id="h-err"></div></section>
 </div>
 
 <section class="card">
   <h2>All runs</h2>
+  <p class="sub" id="table-count"></p>
   <div class="table-wrap"><table>
     <thead><tr><th class="left">Run</th><th class="left">Started</th><th class="left">Test</th><th class="left">Environment</th>
       <th class="left">Result</th><th>Threads</th><th>Duration</th><th>Samples</th><th>Req/s</th><th>Avg ms</th><th>p95 ms</th>
@@ -586,6 +758,7 @@ def main() -> int:
         "status": "fail" if failures else "pass",
         "failures": failures,
         "max_error_pct": args.max_error_pct,
+        "max_p95_ms": args.max_p95_ms,
         "ref": env("GITHUB_REF_NAME", ""),
         "sha": sha,
         "commit_url": f"{server}/{repo}/commit/{sha}" if repo and sha else "",
@@ -607,7 +780,8 @@ def main() -> int:
 
     run_dir = site / "runs" / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "index.html").write_text(build_run_page(run, a, previous), encoding="utf-8")
+    (run_dir / "index.html").write_text(
+        build_run_page(run, a, previous, previous_label_p95(site, previous)), encoding="utf-8")
     (run_dir / "summary.json").write_text(json.dumps({**run, "analysis": {k: v for k, v in a.items() if k != "timeline"}}, indent=2))
 
     history.append(run)

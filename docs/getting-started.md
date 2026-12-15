@@ -285,33 +285,35 @@ GitHub Pages from a private repo needs a paid plan, and the site is public unles
 
 ## 7. Read the report
 
-Each run gets its own page, and the history page lists every run.
+Each run gets its own page, and the history page shows every test and every run.
 
 ### A run's page
 
 **The header** has the test name, run number and a **Passed** or **Failed** badge. Below it: when it started, how long it ran, the peak number of users, the environment, branch and commit, who started it, a link to the Actions log, and the parameters you passed.
 
+**The verdict** comes next, if you set limits. A green **Passed its limits** banner lists the limits it was held to. A red **Failed its limits** banner lists exactly which limit broke and by how much, for example `p95 812 ms is above 500 ms`. With no limits set, there's no banner.
+
 **The headline numbers** compare this run with the previous run of the same test:
 
 | Number | What it means | Good direction |
 |---|---|---|
-| **Requests** | Total requests sent, and the average per second. | |
 | **p95 response time** | 95% of requests were this fast or faster. The best single number for "how slow does it feel". | lower |
-| **Average response time** | The mean. Easy to skew with a few very slow requests, so read it next to p95. | lower |
+| **Error rate** | Share of requests that failed. | lower |
 | **Throughput** | Requests per second over the whole run. | higher |
-| **Error rate** | Share of requests that failed. If you set `max-error-pct`, the tile shows the limit instead of the comparison. | lower |
+| **Average response time** | The mean. Easy to skew with a few very slow requests, so read it next to p95. | lower |
+| **Requests** | Total requests sent, and how many failed. | |
 
-A green ▼ or ▲ is better than last time; red is worse. "First run of this test" means there's nothing to compare yet.
+A green ▼ or ▲ is better than last time; red is worse. "First run of this test" means there's nothing to compare yet. If you set a limit, its tile shows the limit too, and is highlighted when the run broke it.
 
 **The charts** show the run over time, in short windows:
 
-- **Response time:** p95 and average. A line that keeps rising means the system is slowing down under load.
+- **Response time:** p95 and average, with the p95 limit as a dashed line if you set one. A line that keeps rising means the system is slowing down under load.
 - **Throughput and errors:** requests and errors per second. Throughput should rise during ramp-up and then stay flat. If it stays flat while you add users and response time climbs, the system has hit its limit.
 - **Active threads:** how many users were running. Use it to line up the other charts with the ramp-up.
 
-**Requests** has one row per request name, plus an **All requests** row. The columns are the number of samples and errors, requests per second, then response times in milliseconds: average, minimum, p50 (median), p90, p95, p99 and maximum, and KB/s received. Look for the row with the worst p95 or the most errors: that's where to start.
+**Requests** has one row per request name, **slowest p95 first**, plus an **All requests** row. Each row has its p95 with a bar, and **p95 change** against the same request in the previous run: ▲ slower, ▼ faster, "≈ same" for a change under 5% (or 5 ms), and "new" for a request that wasn't in the last run. Then come the number of samples and errors, requests per second, and response times in milliseconds: average, minimum, p50 (median), p90, p99 and maximum, and KB/s received. The top rows are where to start looking.
 
-**Errors** (only when there were errors) groups failures by response code and message, with the request where each one was first seen and its share of all errors. A failed assertion shows up here with its message, for example `Test failed: code expected to match /2\d\d/`.
+**Errors** (only when there were errors) groups failures by response code and message, with the request where each one was first seen and its share of all errors. A failed assertion shows up here with its message, for example `Test failed: code expected to match /2\d\d/`. When the run failed, this table moves up above Requests.
 
 **Load generators** (only in distributed mode) has the same columns per worker. One worker much worse than the others was probably overloaded itself; that's a problem with the test setup, not with your system.
 
@@ -323,10 +325,11 @@ If JMeter produces no results at all (wrong host, a broken plan), the run step f
 
 ### The history page
 
-- **Latest run** tiles: the newest run's p95, throughput and error rate, compared with the run before it.
-- **Trend charts** for p95, throughput and error rate, one point per run. **Chart range** limits them to the last few runs.
+- **Tests:** one card per test, with its latest p95, average, throughput and error rate, the change since its previous run, and a small p95 line over its recent runs. Click a card to focus the page on that test; click it again to see all tests.
+- **Test** and **Chart range** menus: the same choice as the cards, and how many recent runs the charts show.
+- **Headline tiles** for the chosen test's latest run (only when one test is chosen).
+- **Trend charts** for p95, average, throughput and error rate, one point per run. With **All tests**, each test gets its own colored line, so different plans are never mixed. With one test chosen, its limits show as dashed lines. A ✕ marks a run that broke its limits, and clicking a point opens that run.
 - **All runs:** one row per run with its result, users, duration, numbers, commit, who started it and notes. Click a run to open its page.
-- **Test:** choose which test the charts and table show. See the next section.
 
 Numbers are only comparable between runs with the same load. If you ran 10 users last time and 100 this time, the p95 going up tells you about the load, not about your code. Keep one standard load per test, and use a different test name (see below) for a different load shape.
 
@@ -338,8 +341,8 @@ Each run in Actions keeps an artifact for 30 days with `results.jtl` (every requ
 
 Results are kept apart by **test name**. By default that's the plan's file name without `.jmx`: `tests/checkout.jmx` is `checkout`, and `tests/search.jmx` is `search`.
 
-- Each run's page compares it only with the previous run of the **same test name**.
-- On the history page, the **Test** menu picks one test, and the charts and table show only its runs. **All tests** mixes every test together in the charts, which is rarely what you want for trends. The page remembers your choice.
+- Each run's page compares it only with the previous run of the **same test name**, including the per-request p95 change.
+- On the history page, each test has its own card, and in the trend charts its own line. Click a card (or use the **Test** menu) to see one test's runs, limits and headline numbers. The page remembers your choice.
 - All tests share one history site per repo.
 
 **Only the file name counts, not the folder.** `api/smoke.jmx` and `web/smoke.jmx` would both be `smoke`, and their runs would be compared with each other. Rename one, or set the report action's `name` input.

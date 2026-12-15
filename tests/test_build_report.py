@@ -121,6 +121,44 @@ class BuildSite(unittest.TestCase):
             self.assertIn("status=fail", out.read_text())
             self.assertIn("samples=50", out.read_text())
 
+    def test_verdict_and_per_request_change(self):
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            write_jtl(jtl, [row(1_000_000 + i * 100, 100, label="GET /a") for i in range(20)])
+            self.assertEqual(self.run_build(site, jtl, "1-1").returncode, 0)
+            # Second run: GET /a is twice as slow and breaks a p95 limit; GET /b is new.
+            rows = [row(2_000_000 + i * 100, 200, label="GET /a") for i in range(20)]
+            rows += [row(2_000_050 + i * 100, 50, label="GET /b") for i in range(20)]
+            write_jtl(jtl, rows)
+            p = self.run_build(site, jtl, "2-1", "--max-p95-ms", "150")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            page = Path(site, "runs", "2-1", "index.html").read_text()
+            hist = json.loads(Path(site, "history.json").read_text())
+        self.assertIn("Failed its limits", page)
+        self.assertIn("p95 200 ms is above 150 ms", page)
+        self.assertIn("p95 vs run #0", page)
+        self.assertIn("▲ 100 ms (+100%)", page)  # GET /a against the previous run
+        self.assertIn('<span class="delta flat">new</span>', page)  # GET /b wasn't in it
+        self.assertEqual(hist[-1]["max_p95_ms"], 150)
+
+    def test_history_from_older_versions_still_builds(self):
+        # Entries written before max_p95_ms existed, and a previous run whose summary.json is gone.
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            write_jtl(jtl, [row(1_000_000 + i * 100, 10) for i in range(20)])
+            self.assertEqual(self.run_build(site, jtl, "1-1").returncode, 0)
+            hist_path = Path(site, "history.json")
+            hist = json.loads(hist_path.read_text())
+            del hist[0]["max_p95_ms"]
+            hist_path.write_text(json.dumps(hist))
+            Path(site, "runs", "1-1", "summary.json").unlink()
+            write_jtl(jtl, [row(2_000_000 + i * 100, 10) for i in range(20)])
+            p = self.run_build(site, jtl, "2-1")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            page = Path(site, "runs", "2-1", "index.html").read_text()
+        self.assertNotIn("p95 vs run", page)  # no per-request comparison without the old summary
+        self.assertNotIn("Passed its limits", page)  # no limits set, so no verdict banner
+
     def test_untrusted_text_is_escaped(self):
         with tempfile.TemporaryDirectory() as d:
             site, jtl = Path(d, "site"), Path(d, "r.jtl")
