@@ -20,6 +20,7 @@ import html
 import json
 import math
 import os
+import re
 import shutil
 import sys
 from collections import Counter, defaultdict
@@ -282,7 +283,9 @@ HISTORY_SCRIPT = r"""
 const D = JSON.parse(document.getElementById("data").textContent);
 const runs = D.runs.slice().sort((a, b) => a.started_ms - b.started_ms);
 const sel = document.getElementById("plan");
-const plans = [...new Set(runs.map((r) => r.name))].sort();
+// A test is its name plus its environment: staging runs are never compared with production.
+const testOf = (r) => r.environment ? `${r.name} · ${r.environment}` : r.name;
+const plans = [...new Set(runs.map(testOf))].sort();
 // Colour follows the test, never its rank: a test keeps its slot whatever the filter shows.
 const color = (name) => `var(--series-${(plans.indexOf(name) % 8) + 1})`;
 sel.innerHTML = '<option value="">All tests</option>' + plans.map((p) => `<option>${Charts.escapeHtml(p)}</option>`).join("");
@@ -320,13 +323,12 @@ function delta(cur, prev, key, lowerIsBetter, fmt, short) {
 function renderCards() {
   const box = document.getElementById("tests");
   box.innerHTML = plans.map((p) => {
-    const mine = runs.filter((r) => r.name === p);
+    const mine = runs.filter((r) => testOf(r) === p);
     const cur = mine[mine.length - 1], prev = mine[mine.length - 2];
-    const env = cur.environment ? ` · ${Charts.escapeHtml(cur.environment)}` : "";
     return `<button type="button" class="test-card" data-plan="${Charts.escapeHtml(p)}" aria-pressed="${(sel.value || (plans.length === 1 ? plans[0] : "")) === p}">
       <div class="tc-head">${plans.length > 1 ? `<span class="swatch" style="background:${color(p)}"></span>` : ""}
         <span class="tc-name">${Charts.escapeHtml(p)}</span>${badge(cur)}</div>
-      <div class="tc-meta">Run #${Charts.escapeHtml(cur.run_number)} · ${Charts.escapeHtml(ago(cur.started_ms))}${env} · ${mine.length} run${mine.length === 1 ? "" : "s"}</div>
+      <div class="tc-meta">Run #${Charts.escapeHtml(cur.run_number)} · ${Charts.escapeHtml(ago(cur.started_ms))} · ${mine.length} run${mine.length === 1 ? "" : "s"}</div>
       <div class="tc-stats">
         <div><div class="k">p95</div><div class="v">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf, true)}</div>
         <div><div class="k">Average</div><div class="v">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf, true)}</div>
@@ -337,7 +339,7 @@ function renderCards() {
     </button>`;
   }).join("") || '<p class="hint">No runs yet.</p>';
   box.querySelectorAll(".test-card").forEach((card) => {
-    const mine = runs.filter((r) => r.name === card.dataset.plan).slice(-20);
+    const mine = runs.filter((r) => testOf(r) === card.dataset.plan).slice(-20);
     Charts.sparkline(card.querySelector(".sp"), mine.map((r) => r.p95_ms),
       {color: plans.length > 1 ? color(card.dataset.plan) : "var(--series-1)", failed: mine.map((r) => r.status === "fail"),
        label: `p95 of ${card.dataset.plan} over its last runs`});
@@ -349,7 +351,7 @@ function render() {
   try { localStorage.setItem("jmeter-history-plan", sel.value); } catch (e) {}
   renderCards();
   const chosen = sel.value || (plans.length === 1 ? plans[0] : "");
-  let list = runs.filter((r) => !chosen || r.name === chosen);
+  let list = runs.filter((r) => !chosen || testOf(r) === chosen);
   const tableList = list.slice().reverse();
   const n = parseInt(lastN.value, 10);
   if (n > 0) list = list.slice(-n);
@@ -361,7 +363,7 @@ function render() {
   else {
     const cur = list[list.length - 1], prev = list[list.length - 2];
     tiles.innerHTML = `
-      <div class="tile"><div class="label">Latest run of ${Charts.escapeHtml(cur.name)}</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
+      <div class="tile"><div class="label">Latest run of ${Charts.escapeHtml(testOf(cur))}</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
         <div class="delta">${badge(cur)} ${Charts.escapeHtml(stamp(cur.started_ms))}</div></div>
       <div class="tile"><div class="label">p95 response time</div><div class="value">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf)}</div>
       <div class="tile"><div class="label">Average response time</div><div class="value">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf)}</div>
@@ -375,16 +377,16 @@ function render() {
     : (plans.length > 1 ? "One line per test, so different test plans are never mixed. Pick a test above to see its limits and headline numbers." : "");
 
   const x = list.map((r) => r.started_ms);
-  const xf = (v, i, short) => short ? day(v) : `${list[i].name} · run #${list[i].run_number} · ${stamp(v)}`;
+  const xf = (v, i, short) => short ? day(v) : `${testOf(list[i])} · run #${list[i].run_number} · ${stamp(v)}`;
   const open = (i) => { window.location.href = list[i].path; };
   const failed = list.map((r) => r.status === "fail");
   const latest = list[list.length - 1] || {};
-  const tests = single ? [chosen] : plans.filter((p) => list.some((r) => r.name === p));
+  const tests = single ? [chosen] : plans.filter((p) => list.some((r) => testOf(r) === p));
   // Several tests share one time axis; each test is its own line, drawn through the other tests' runs.
-  const seriesFor = (key) => tests.map((p) => ({
-    name: single ? {p95_ms: "p95 response time", avg_ms: "Average response time", throughput: "Throughput", error_pct: "Error rate"}[key] : p,
+  const seriesFor = (field) => tests.map((p) => ({
+    name: single ? {p95_ms: "p95 response time", avg_ms: "Average response time", throughput: "Throughput", error_pct: "Error rate"}[field] : p,
     color: single ? "var(--series-1)" : color(p),
-    values: list.map((r) => r.name === p ? r[key] : null),
+    values: list.map((r) => testOf(r) === p ? r[field] : null),
   }));
   const common = {x, xFormat: xf, markers: list.length <= 60, onClick: open, tableHeader: "Run", failed, connectGaps: !single};
   Charts.lineChart(document.getElementById("h-p95"), {...common, label: "p95 response time by run",
@@ -401,7 +403,7 @@ function render() {
     <tr class="${r.status === "fail" ? "failed-run" : ""}">
       <td><a href="${Charts.escapeHtml(r.path)}">#${Charts.escapeHtml(r.run_number)}</a></td>
       <td class="left">${Charts.escapeHtml(stamp(r.started_ms))}</td>
-      <td class="left">${plans.length > 1 ? `<span class="dot-swatch" style="background:${color(r.name)}"></span>` : ""}${Charts.escapeHtml(r.name)}</td>
+      <td class="left">${plans.length > 1 ? `<span class="dot-swatch" style="background:${color(testOf(r))}"></span>` : ""}${Charts.escapeHtml(r.name)}</td>
       <td class="left">${Charts.escapeHtml(r.environment || "—")}</td>
       <td class="left">${badge(r)}</td>
       <td>${Charts.escapeHtml(r.threads ?? "—")}</td>
@@ -648,12 +650,31 @@ def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict 
     return page(f"{run['name']} · run #{run['run_number']}", body, data, RUN_SCRIPT, "../../")
 
 
+# A run id becomes a folder name under runs/, so it may only hold these characters and
+# can't be "." or "..". publish.sh cleans it already; this also covers running the
+# script directly.
+RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def run_folder(site: Path, path) -> Path | None:
+    """The folder of a run listed in history.json, or None if its path would leave runs/.
+    history.json lives on the pages branch, where anyone who can push could edit it."""
+    if not isinstance(path, str):
+        return None
+    runs = (site / "runs").resolve()
+    folder = (site / path).resolve()
+    return folder if folder.parent == runs else None
+
+
 def previous_label_p95(site: Path, previous: dict | None) -> dict | None:
     """p95 per request of the previous run of the same test, from its summary.json (None if not available)."""
     if not previous:
         return None
     try:
-        summary = json.loads((site / previous["path"] / "summary.json").read_text(encoding="utf-8"))
+        folder = run_folder(site, previous.get("path"))
+        if folder is None:
+            return None
+        summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
         analysis = summary["analysis"]
         out = {lbl["label"]: lbl["p95_ms"] for lbl in analysis["labels"]}
         out["__total__"] = analysis["total"]["p95_ms"]
@@ -732,6 +753,8 @@ def main() -> int:
     p.add_argument("--title", default="Load test history")
     p.add_argument("--workflow-file", default="", help="e.g. load-test.yml, for the Start a test button")
     args = p.parse_args()
+    if not RUN_ID.fullmatch(args.run_id):
+        p.error(f"--run-id {args.run_id!r}: use 1-128 letters, digits, '.', '_' or '-', starting with a letter or digit")
 
     a = analyse(read_jtl(args.jtl))
     t = a["total"]
@@ -784,7 +807,9 @@ def main() -> int:
     hist_path = site / "history.json"
     history = json.loads(hist_path.read_text(encoding="utf-8")) if hist_path.exists() else []
     history = [h for h in history if h.get("run_id") != run["run_id"]]  # a re-run replaces itself
-    previous = max((h for h in history if h.get("name") == name), key=lambda h: h["started_ms"], default=None)
+    # Compare only with the same test in the same environment.
+    previous = max((h for h in history if h.get("name") == name and (h.get("environment") or "") == args.environment),
+                   key=lambda h: h["started_ms"], default=None)
 
     run_dir = site / "runs" / args.run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -796,7 +821,9 @@ def main() -> int:
     history.sort(key=lambda h: h["started_ms"])
     if args.keep > 0 and len(history) > args.keep:
         for old in history[:-args.keep]:
-            shutil.rmtree(site / old["path"], ignore_errors=True)
+            folder = run_folder(site, old.get("path"))
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
         history = history[-args.keep:]
     hist_path.write_text(json.dumps(history, indent=1), encoding="utf-8")
 

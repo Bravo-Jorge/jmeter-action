@@ -13,10 +13,10 @@ inputs:
     description: Path of the .jmx that ran. Its file name is the test's name unless name is set.
     default: ""
   name:
-    description: Test name in the history. Runs with the same name are compared with each other.
+    description: Test name in the history. Runs with the same name and environment are compared with each other.
     default: ""
   environment:
-    description: Environment label shown in the history (e.g. staging).
+    description: Environment label (e.g. staging). Runs are only compared with runs of the same environment.
     default: ""
   threads:
     description: Virtual users per load generator (the history shows the total).
@@ -64,7 +64,10 @@ inputs:
       run publishes more than one report.
     default: ""
   report-dir:
-    description: Where to put a copy of this run's report (for upload-artifact).
+    description: >
+      Where to put a copy of this run's report (for upload-artifact). It is emptied first,
+      so it must be a folder of its own: the step refuses the workspace, the home folder,
+      any folder above them, and a folder that holds anything other than an earlier report.
     default: jmeter-report
   token:
     description: Token that can push to the repository (needs contents write).

@@ -362,18 +362,18 @@ Each run in Actions keeps two artifacts for 30 days: `jmeter-results-<run number
 
 Results are kept apart by **test name**. By default that's the plan's file name without `.jmx`: `tests/checkout.jmx` is `checkout`, and `tests/search.jmx` is `search`.
 
-- Each run's page compares it only with the previous run of the **same test name**, including the per-request p95 change.
-- On the history page, each test has its own card, and in the trend charts its own line. Click a card (or use the **Test** menu) to see one test's runs, limits and headline numbers. The page remembers your choice.
+- Each run's page compares it only with the previous run of the **same test name in the same environment**, including the per-request p95 change. A staging run is never compared with a production run.
+- On the history page, each test has its own card, and in the trend charts its own line. When `environment` is set, each environment of a test counts as its own test there too, shown as `checkout · staging`. Click a card (or use the **Test** menu) to see one test's runs, limits and headline numbers. The page remembers your choice.
 - All tests share one history site per repo.
 
 **Only the file name counts, not the folder.** `api/smoke.jmx` and `web/smoke.jmx` would both be `smoke`, and their runs would be compared with each other. Rename one, or set the report action's `name` input.
 
-Set `name` yourself when the same plan runs in different shapes that shouldn't be compared, for example:
+Different environments are already kept apart by the `environment` input. Set `name` yourself when the same plan runs in other shapes that shouldn't be compared, for example a smoke run and a full run:
 
 ```yaml
 - uses: <your-org>/jmeter-action/report@v1
   with:
-    name: checkout-${{ inputs.environment }}     # checkout-staging, checkout-perf
+    name: checkout-${{ inputs.shape }}           # checkout-smoke, checkout-soak
     ...
 ```
 

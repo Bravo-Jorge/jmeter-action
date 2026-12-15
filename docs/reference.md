@@ -53,8 +53,9 @@ Builds the report page and adds it to the history on `gh-pages`.
 | Input | Default | |
 |---|---|---|
 | `jtl` | *required* | The results file. |
-| `test-plan`, `name` | | The test's name in the history (default: the plan's file name). Runs with the same name are compared. |
-| `environment`, `notes` | | Shown in the history table. |
+| `test-plan`, `name` | | The test's name in the history (default: the plan's file name). Runs with the same name and environment are compared. |
+| `environment` | | Shown in the history. Runs are only compared within one environment, and each environment of a test gets its own card and trend line. |
+| `notes` | | Shown in the history table. |
 | `threads`, `worker-count` | `0` workers | Threads per load generator, and the worker count from `run`. The report shows the total and the mode. |
 | `parameters` | | Extra `key=value` lines shown on the report page. |
 | `max-error-pct`, `max-p95-ms` | | Limits. Breaking one marks the run **Failed**. |
@@ -65,7 +66,7 @@ Builds the report page and adds it to the history on `gh-pages`.
 | `title` | `Load test history` | History page heading. |
 | `start-workflow` | this workflow | Workflow file for the **Start a test** button (`none` hides it). |
 | `run-id` | run id + attempt | Set this when one workflow run publishes more than one report. |
-| `report-dir` | `jmeter-report` | Local copy of this run's report, for `upload-artifact`. |
+| `report-dir` | `jmeter-report` | Local copy of this run's report, for `upload-artifact`. Emptied first, so it must be a folder of its own; the step refuses the workspace, the home folder, folders above them, and a folder holding anything but an earlier report. |
 | `token`, `repository` | `github.token`, this repo | Where to publish. The token needs `contents: write`, and is used only to push to `pages-branch` (see [What the token can do](getting-started.md#what-the-token-can-do-and-a-safe-first-publish)). |
 
 Outputs: `status` (`pass`/`fail`), `error-pct`, `p95-ms`, `throughput`, `samples`, `report-path`, `report-dir`.

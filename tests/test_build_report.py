@@ -141,6 +141,46 @@ class BuildSite(unittest.TestCase):
         self.assertIn('<span class="delta flat">new</span>', page)  # GET /b wasn't in it
         self.assertEqual(hist[-1]["max_p95_ms"], 150)
 
+    def test_runs_are_compared_only_within_their_environment(self):
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            pages = {}
+            for rid, start, ms, environment in (("1-1", 1_000_000, 100, "staging"), ("2-1", 2_000_000, 200, "production"),
+                                                ("3-1", 3_000_000, 200, "staging")):
+                write_jtl(jtl, [row(start + i * 100, ms, label="GET /a") for i in range(20)])
+                p = self.run_build(site, jtl, rid, "--environment", environment)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                pages[rid] = Path(site, "runs", rid, "index.html").read_text()
+        self.assertNotIn("▲ 100 ms (+100%)", pages["2-1"])  # production isn't compared with staging
+        self.assertIn("▲ 100 ms (+100%)", pages["3-1"])     # staging is compared with the earlier staging run
+
+    def test_bad_run_ids_are_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            write_jtl(jtl, [row(1_000_000, 5)])
+            for bad in ("..", ".", "../x", "a/b", "-x", "a b", ""):
+                p = self.run_build(site, jtl, bad)
+                self.assertNotEqual(p.returncode, 0, bad)
+                self.assertIn("--run-id", p.stderr)
+            self.assertFalse(Path(d, "x").exists())
+            self.assertEqual(self.run_build(site, jtl, "123-1.retry_2").returncode, 0)
+
+    def test_history_paths_cannot_leave_the_runs_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl, outside = Path(d, "site"), Path(d, "r.jtl"), Path(d, "precious")
+            outside.mkdir()
+            Path(outside, "keep.txt").write_text("x")
+            write_jtl(jtl, [row(1_000_000, 5)])
+            site.mkdir()
+            # A tampered history.json pointing outside runs/.
+            Path(site, "history.json").write_text(json.dumps([
+                {"run_id": "0-1", "run_number": "0", "name": "checkout", "environment": "", "started_ms": 1,
+                 "status": "pass", "path": "../precious/", "p95_ms": 1, "avg_ms": 1, "error_pct": 0,
+                 "throughput": 1, "samples": 1}]))
+            p = self.run_build(site, jtl, "1-1", "--keep", "1")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertTrue(Path(outside, "keep.txt").exists())
+
     def test_history_from_older_versions_still_builds(self):
         # Entries written before max_p95_ms existed, and a previous run whose summary.json is gone.
         with tempfile.TemporaryDirectory() as d:
