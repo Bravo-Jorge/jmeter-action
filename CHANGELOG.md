@@ -5,6 +5,7 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 ## [Unreleased]
 
 ### Added
+- Guide section on using only the `report` action with an existing JMeter setup, such as Windows runners or another action.
 - Getting-started guide (`docs/getting-started.md`): forking, runner setup, property bindings in the `.jmx`, reading the report, several test plans.
 - `examples/starter-plan.jmx`, a starter plan with every setting read from a property.
 
