@@ -4,6 +4,9 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 
 ## [Unreleased]
 
+### Added
+- Experimental `k6` action: runs a k6 script, installs k6 with a checksum check, and writes results in the `run` action's CSV format so the `report` action publishes them in the same history. Example script, workflow and [docs/k6.md](docs/k6.md) (including Swagger/OpenAPI script generation).
+
 ### Security
 - Distributed mode needs RMI SSL. Workers won't start without a keystore, and `run` won't start a distributed test without one, unless you opt out with `ALLOW_INSECURE_RMI=1` and `insecure-rmi: true`. New `run` inputs `rmi-keystore-file` and `insecure-rmi`.
 - The keystore password is no longer written to `jmeter.log` or `docker logs`. It's passed in a `-q` properties file only the runner's user can read, there's no `changeit` default any more, and the decoded keystore is always cleaned up.

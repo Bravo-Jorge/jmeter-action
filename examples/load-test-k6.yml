@@ -1,0 +1,114 @@
+# Copy this file to .github/workflows/load-test-k6.yml in a repo that holds your k6 scripts.
+# If you forked or copied the actions, replace Bravo-Jorge/jmeter-action with their new path. Pin a version tag.
+#
+# Same flow as load-test.yml, with k6 instead of JMeter: click "Run workflow"
+# -> k6 runs your script on a runner -> the report action builds the same report
+# -> it's added to the same history on this repo's GitHub Pages site.
+name: Load test (k6)
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: k6 script (.js or .ts) in this repo
+        default: tests/k6/starter.js
+      runner:
+        description: Runner label (runners need self-hosted, linux and this label)
+        default: jmeter
+      environment:
+        description: Environment label for the history (e.g. staging)
+        default: staging
+      base_url:
+        description: Base URL to test (the script reads it as __ENV.BASE_URL)
+        default: https://staging.example.internal
+      vus:
+        description: Virtual users
+        default: "10"
+      duration:
+        description: Test length (e.g. 60s, 5m)
+        default: "60s"
+      max_error_pct:
+        description: Fail above this error rate (%)
+        default: "5"
+      max_p95_ms:
+        description: Fail above this p95 in ms (blank = no limit)
+        default: ""
+      notes:
+        description: Notes for the history table (optional)
+        default: ""
+
+# Two jobs, so the token that can push to the repo never reaches your runner: a test
+# script can run any code, so the job that runs it only gets read access. A second job
+# on a GitHub-hosted runner builds the report and publishes it.
+permissions:
+  contents: read
+
+jobs:
+  load-test:
+    runs-on: [self-hosted, linux, "${{ inputs.runner }}"]
+    timeout-minutes: 180
+    outputs:
+      runner-name: ${{ runner.name }}
+      thresholds: ${{ steps.k6.outputs.thresholds }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # don't leave a token in .git/config for the script to find
+
+      - name: Run the test
+        id: k6
+        uses: Bravo-Jorge/jmeter-action/k6@v1
+        with:
+          script: ${{ inputs.script }}
+          vus: ${{ inputs.vus }}
+          duration: ${{ inputs.duration }}
+          variables: |
+            BASE_URL=${{ inputs.base_url }}
+          # Secrets for the script (tokens, passwords) go in as variables too:
+          #   API_TOKEN=${{ secrets.API_TOKEN }}
+
+      - name: Keep raw results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: k6-results-${{ github.run_number }}
+          path: ${{ steps.k6.outputs.results-dir || 'k6-results' }}
+          retention-days: 30
+          if-no-files-found: ignore
+
+  report:
+    needs: load-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # pushes the report to the gh-pages branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: k6-results-${{ github.run_number }}
+          path: k6-results
+
+      - name: Report and history
+        uses: Bravo-Jorge/jmeter-action/report@v1
+        with:
+          jtl: k6-results/results.jtl
+          test-plan: ${{ inputs.script }}
+          environment: ${{ inputs.environment }}
+          threads: ${{ inputs.vus }}
+          notes: ${{ inputs.notes }}
+          max-error-pct: ${{ inputs.max_error_pct }}
+          max-p95-ms: ${{ inputs.max_p95_ms }}
+          parameters: |
+            tool=k6
+            base-url=${{ inputs.base_url }}
+            duration=${{ inputs.duration }}
+            k6-thresholds=${{ needs.load-test.outputs.thresholds }}
+            runner=${{ needs.load-test.outputs.runner-name }}
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: k6-report-${{ github.run_number }}
+          path: jmeter-report
+          retention-days: 30
+          if-no-files-found: ignore

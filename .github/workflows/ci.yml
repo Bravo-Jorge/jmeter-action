@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: shellcheck
-        run: shellcheck -S warning run/*.sh report/*.sh workers/entrypoint.sh
+        run: shellcheck -S warning run/*.sh report/*.sh k6/*.sh workers/entrypoint.sh
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color -shellcheck=
 
@@ -82,5 +82,61 @@ jobs:
           name: smoke-report
           path: |
             jmeter-results
+            jmeter-report
+          if-no-files-found: ignore
+
+  smoke-k6:
+    name: Real k6 run (build only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start a test target on this runner
+        run: |
+          python3 -m http.server 8088 --directory tests/target > /dev/null 2>&1 &
+          for _ in $(seq 20); do curl -fs http://127.0.0.1:8088/ > /dev/null && exit 0; sleep 0.5; done
+          echo "::error::Test target didn't start"; exit 1
+
+      - name: Run
+        id: k6
+        uses: ./k6
+        with:
+          script: examples/k6/starter.js
+          vus: "5"
+          duration: 15s
+          variables: |
+            BASE_URL=http://127.0.0.1:8088
+            THINK_MS=200
+
+      - name: Report (build only)
+        id: report
+        uses: ./report
+        with:
+          jtl: ${{ steps.k6.outputs.jtl }}
+          test-plan: examples/k6/starter.js
+          threads: "5"
+          max-error-pct: "1"
+          publish: "false"
+          parameters: tool=k6
+
+      - name: Check the results
+        env:
+          SAMPLES: ${{ steps.report.outputs.samples }}
+          STATUS: ${{ steps.report.outputs.status }}
+          THRESHOLDS: ${{ steps.k6.outputs.thresholds }}
+          REPORT_DIR: ${{ steps.report.outputs.report-dir }}
+        run: |
+          echo "samples=$SAMPLES status=$STATUS thresholds=$THRESHOLDS"
+          [ "$SAMPLES" -gt 50 ] || { echo "::error::Too few samples ($SAMPLES)"; exit 1; }
+          [ "$STATUS" = "pass" ] || { echo "::error::Run didn't pass"; exit 1; }
+          [ "$THRESHOLDS" = "pass" ] || { echo "::error::k6 thresholds failed"; exit 1; }
+          [ -f "$REPORT_DIR/index.html" ] || { echo "::error::No report page"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-k6-report
+          path: |
+            k6-results
             jmeter-report
           if-no-files-found: ignore

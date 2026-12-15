@@ -135,6 +135,12 @@ On a network you fully control, you can opt out with `ALLOW_INSECURE_RMI=1` in e
 
 Java RMI listens on every network interface, so also limit the ports in the firewall table above to the runner's and workers' addresses.
 
+## k6 (experimental)
+
+There's also a `k6` action that runs a [k6](https://grafana.com/docs/k6/latest/) script and
+feeds the same report and history. See [docs/k6.md](docs/k6.md), including how to
+generate a script from a Swagger/OpenAPI file.
+
 ## Using this at work
 
 This repo is meant to be forked into a company's own GitHub organization:

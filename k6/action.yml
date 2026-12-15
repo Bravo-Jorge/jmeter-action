@@ -1,0 +1,91 @@
+name: Run a k6 test
+description: >
+  Runs a k6 script on this runner (installing k6 if needed, with a checksum check) and
+  writes the results as a JMeter-style CSV .jtl, so the report action can publish them
+  with the same report and history as JMeter runs.
+author: Bravo-Jorge
+
+inputs:
+  script:
+    description: Path to the k6 script (.js or .ts).
+    required: true
+  variables:
+    description: >
+      Variables for the script, one key=value per line (read in the script with
+      __ENV.key). Use these for base URLs, users and durations.
+    default: ""
+  vus:
+    description: Virtual users. Overrides the script's options when set.
+    default: ""
+  duration:
+    description: Test length, e.g. 30s or 5m. Overrides the script's options when set.
+    default: ""
+  k6-version:
+    description: >
+      k6 version to download, or "installed" to use the k6 already on the runner's PATH.
+    default: "2.4.0"
+  k6-path:
+    description: Use the k6 binary at this path instead of downloading one.
+    default: ""
+  results-dir:
+    description: Folder for results.jtl, the raw k6 CSV, summary.json and k6.log (created if missing, emptied first).
+    default: k6-results
+  extra-args:
+    description: Extra k6 run arguments, one per line.
+    default: ""
+  fail-on-thresholds:
+    description: >
+      Fail this step when the script's own thresholds fail (k6 exit code 99). The
+      default leaves pass/fail to the report action's limits, so the report still publishes.
+    default: "false"
+
+outputs:
+  jtl:
+    description: Path to the results file (CSV with a header row), ready for the report action.
+    value: ${{ steps.run.outputs.jtl }}
+  log:
+    description: Path to k6.log (k6's console output).
+    value: ${{ steps.run.outputs.log }}
+  summary:
+    description: Path to k6's end-of-test summary (summary.json).
+    value: ${{ steps.run.outputs.summary }}
+  results-dir:
+    description: The results folder.
+    value: ${{ steps.run.outputs.results_dir }}
+  exit-code:
+    description: k6's exit code (99 means thresholds failed).
+    value: ${{ steps.run.outputs.exit_code }}
+  thresholds:
+    description: pass or fail, from the script's own thresholds.
+    value: ${{ steps.run.outputs.thresholds }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check for Python
+      shell: bash
+      run: command -v python3 > /dev/null || { echo "::error::python3 is not installed on this runner"; exit 1; }
+
+    - name: Find or install k6
+      shell: bash
+      env:
+        IN_PATH: ${{ inputs.k6-path }}
+        VERSION: ${{ inputs.k6-version }}
+      run: bash "$GITHUB_ACTION_PATH/find-k6.sh"
+
+    - name: Run the test
+      id: run
+      shell: bash
+      env:
+        SCRIPT: ${{ inputs.script }}
+        VARIABLES: ${{ inputs.variables }}
+        VUS: ${{ inputs.vus }}
+        DURATION: ${{ inputs.duration }}
+        RESULTS_DIR: ${{ inputs.results-dir }}
+        EXTRA_ARGS: ${{ inputs.extra-args }}
+        FAIL_ON_THRESHOLDS: ${{ inputs.fail-on-thresholds }}
+      run: bash "$GITHUB_ACTION_PATH/run-k6.sh"
+
+branding:
+  icon: activity
+  color: purple
