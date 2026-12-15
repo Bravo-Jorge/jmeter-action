@@ -1,0 +1,86 @@
+{
+  "run_id": "49481799373-1-distributed",
+  "run_number": "1",
+  "name": "validate-distributed",
+  "plan": "tests/plans/example.jmx",
+  "environment": "home lab",
+  "threads": "10",
+  "notes": "Validation run of 0f2626f1499518d8636c66e3067b53a71256add1",
+  "parameters": {
+    "mode": "distributed, 2 workers \u00d7 5 threads",
+    "runner": "mac",
+    "workers": "127.0.0.1:1099,127.0.0.1:1100"
+  },
+  "started_ms": 1797317125904,
+  "duration_s": 29.8,
+  "samples": 1374,
+  "error_pct": 0.0,
+  "avg_ms": 2.2,
+  "p95_ms": 3.0,
+  "p99_ms": 4.0,
+  "throughput": 46.17,
+  "status": "pass",
+  "failures": [],
+  "max_error_pct": 1.0,
+  "ref": "main",
+  "sha": "0f2626f1499518d8636c66e3067b53a71256add1",
+  "commit_url": "https://github.com/Bravo-Jorge/jmeter-action/commit/0f2626f1499518d8636c66e3067b53a71256add1",
+  "run_url": "https://github.com/Bravo-Jorge/jmeter-action/actions/runs/49481799373",
+  "actor": "Bravo-Jorge",
+  "path": "runs/49481799373-1-distributed/",
+  "analysis": {
+    "start_ms": 1797317125904,
+    "end_ms": 1797317155665,
+    "duration_s": 29.8,
+    "total": {
+      "samples": 1374,
+      "errors": 0,
+      "error_pct": 0.0,
+      "avg_ms": 2.2,
+      "min_ms": 1,
+      "max_ms": 35,
+      "p50_ms": 2.0,
+      "p90_ms": 3.0,
+      "p95_ms": 3.0,
+      "p99_ms": 4.0,
+      "throughput": 46.17,
+      "received_kbps": 12.4
+    },
+    "labels": [
+      {
+        "samples": 1374,
+        "errors": 0,
+        "error_pct": 0.0,
+        "avg_ms": 2.2,
+        "min_ms": 1,
+        "max_ms": 35,
+        "p50_ms": 2.0,
+        "p90_ms": 3.0,
+        "p95_ms": 3.0,
+        "p99_ms": 4.0,
+        "throughput": 46.17,
+        "received_kbps": 12.4,
+        "label": "GET /"
+      }
+    ],
+    "errors": [],
+    "peak_threads": 5,
+    "generators": [
+      {
+        "samples": 1374,
+        "errors": 0,
+        "error_pct": 0.0,
+        "avg_ms": 2.2,
+        "min_ms": 1,
+        "max_ms": 35,
+        "p50_ms": 2.0,
+        "p90_ms": 3.0,
+        "p95_ms": 3.0,
+        "p99_ms": 4.0,
+        "throughput": 46.17,
+        "received_kbps": 12.4,
+        "label": "mac"
+      }
+    ]
+  }
+}

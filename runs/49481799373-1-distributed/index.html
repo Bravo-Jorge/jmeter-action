@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>validate-distributed · run #1</title>
+<link rel="stylesheet" href="../../assets/report.css">
+</head>
+<body>
+<main>
+
+<header class="top">
+  <div>
+    <div class="crumb"><a href="../../">← All runs</a></div>
+    <h1>validate-distributed · run #1 <span class="badge pass">Passed</span></h1>
+    <div class="meta"><span>Started <b>2026-12-15 06:45 UTC</b></span><span>Duration <b>30 s</b></span><span>Peak threads <b>5</b></span><span>Environment <b>home lab</b></span><span>Branch <b>main</b></span><span>Commit <a href="https://github.com/Bravo-Jorge/jmeter-action/commit/0f2626f1499518d8636c66e3067b53a71256add1"><code>0f2626f</code></a></span><span>Started by <b>Bravo-Jorge</b></span><span><a href="https://github.com/Bravo-Jorge/jmeter-action/actions/runs/49481799373">Actions run log</a></span><span>Parameters <b>mode=distributed, 2 workers × 5 threads, runner=mac, workers=127.0.0.1:1099,127.0.0.1:1100</b></span></div>
+    <p class="sub" style="margin-top:8px">Validation run of 0f2626f1499518d8636c66e3067b53a71256add1</p>
+  </div>
+</header>
+
+<div class="tiles">
+  <div class="tile"><div class="label">Requests</div><div class="value">1,374</div><div class="delta">46.2 req/s average</div></div>
+  <div class="tile"><div class="label">p95 response time</div><div class="value">3<small>ms</small></div><div class="delta">First run of this test</div></div>
+  <div class="tile"><div class="label">Average response time</div><div class="value">2<small>ms</small></div><div class="delta">First run of this test</div></div>
+  <div class="tile"><div class="label">Throughput</div><div class="value">46.2<small>req/s</small></div><div class="delta">First run of this test</div></div>
+  <div class="tile"><div class="label">Error rate</div><div class="value">0.00<small>%</small></div><div class="delta">Limit 1%</div></div>
+</div>
+
+<div class="grid-2">
+  <section class="card"><h2>Response time</h2><p class="sub">Per 1-second window</p><div id="c-rt"></div></section>
+  <section class="card"><h2>Throughput and errors</h2><p class="sub">Per 1-second window</p><div id="c-tp"></div></section>
+</div>
+<div class="section-gap"></div>
+<section class="card"><h2>Active threads</h2><p class="sub">Virtual users running at each point, across all load generators</p><div id="c-th"></div></section>
+
+<section class="card">
+  <h2>Requests</h2>
+  <p class="sub">Every sampler in the plan. Times in milliseconds.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th class="left">Request</th><th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg</th><th>Min</th>
+      <th>p50</th><th>p90</th><th>p95</th><th>p99</th><th>Max</th><th>KB/s in</th></tr></thead>
+    <tbody><tr class=""><td class="left">GET /</td><td>1,374</td><td class="err-cell">0.00%</td><td>46.17</td><td>2</td><td>1</td><td>2</td><td>3</td><td>3</td><td>4</td><td>35</td><td>12.4</td></tr><tr class="total"><td class="left">All requests</td><td>1,374</td><td class="err-cell">0.00%</td><td>46.17</td><td>2</td><td>1</td><td>2</td><td>3</td><td>3</td><td>4</td><td>35</td><td>12.4</td></tr></tbody>
+  </table></div>
+</section>
+
+
+<footer>Raw results are attached to the Actions run as an artifact. Report built 2026-12-15 06:46 UTC.</footer>
+
+</main>
+<script type="application/json" id="data">{"timeline":{"bucket_s":1.0,"t":[1797317125904,1797317126904,1797317127904,1797317128904,1797317129904,1797317130904,1797317131904,1797317132904,1797317133904,1797317134904,1797317135904,1797317136904,1797317137904,1797317138904,1797317139904,1797317140904,1797317141904,1797317142904,1797317143904,1797317144904,1797317145904,1797317146904,1797317147904,1797317148904,1797317149904,1797317150904,1797317151904,1797317152904,1797317153904,1797317154904],"rps":[12.0,21.0,30.0,41.0,49.0,50.0,50.0,48.0,50.0,50.0,48.0,50.0,49.0,50.0,50.0,48.0,49.0,50.0,48.0,50.0,48.0,50.0,50.0,50.0,48.0,50.0,50.0,50.0,49.0,47.43],"eps":[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0],"avg":[7.2,2.3,2.3,2.1,2.0,2.0,2.1,2.2,2.2,2.1,2.3,2.1,2.2,2.1,2.1,2.2,2.0,2.3,1.9,1.8,2.0,2.1,2.3,2.2,1.9,2.0,2.4,2.2,2.1,2.1],"p95":[35.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,4.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,3.0,4.0,3.0,3.0,3.0,3.0,4.0,3.0,3.0],"threads":[2,3,4,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]}}</script>
+<script src="../../assets/charts.js"></script>
+<script>
+
+const D = JSON.parse(document.getElementById("data").textContent);
+const T = D.timeline;
+const t0 = T.t[0];
+const clock = (ms) => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+const elapsed = (ms) => { const s = Math.round((ms - t0) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+const xf = (v, i, short) => short ? elapsed(v) : clock(v) + "  (+" + elapsed(v) + ")";
+const ms = (v) => Math.round(v).toLocaleString() + " ms";
+Charts.lineChart(document.getElementById("c-rt"), {
+  x: T.t, xFormat: xf, yFormat: ms, tableHeader: "Time", label: "Response time over the run",
+  series: [{name: "p95", color: "var(--series-1)", values: T.p95}, {name: "Average", color: "var(--series-2)", values: T.avg}],
+});
+Charts.lineChart(document.getElementById("c-tp"), {
+  x: T.t, xFormat: xf, yFormat: (v) => Charts.compact(v) + " req/s", tableHeader: "Time", label: "Throughput over the run",
+  series: [{name: "Requests/s", color: "var(--series-1)", values: T.rps}, {name: "Errors/s", color: "var(--series-2)", values: T.eps}],
+});
+Charts.lineChart(document.getElementById("c-th"), {
+  x: T.t, xFormat: xf, yFormat: (v) => Math.round(v) + " threads", tableHeader: "Time", label: "Active threads over the run",
+  series: [{name: "Active threads", color: "var(--series-1)", values: T.threads}],
+});
+
+</script>
+</body>
+</html>
