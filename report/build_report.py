@@ -218,8 +218,16 @@ def fmt_num(v: float, digits: int = 0) -> str:
     return f"{v:,.{digits}f}"
 
 
+# Characters that could end or confuse a <script> block (</script>, <!--, ]]>) or that
+# some JavaScript parsers reject. As \u escapes they mean the same to JSON.parse.
+_SCRIPT_UNSAFE = {"<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029"}
+
+
 def embed_json(obj) -> str:
-    return json.dumps(obj, separators=(",", ":")).replace("</", "<\\/")
+    """JSON that is safe inside <script type="application/json">, whatever the test names,
+    notes or error messages contain."""
+    text = json.dumps(obj, separators=(",", ":"))
+    return "".join(_SCRIPT_UNSAFE.get(c, c) for c in text)
 
 
 def page(title: str, body: str, data: dict, script: str, asset_prefix: str) -> str:
@@ -645,7 +653,7 @@ def previous_label_p95(site: Path, previous: dict | None) -> dict | None:
     if not previous:
         return None
     try:
-        summary = json.loads((site / previous["path"] / "summary.json").read_text())
+        summary = json.loads((site / previous["path"] / "summary.json").read_text(encoding="utf-8"))
         analysis = summary["analysis"]
         out = {lbl["label"]: lbl["p95_ms"] for lbl in analysis["labels"]}
         out["__total__"] = analysis["total"]["p95_ms"]
@@ -774,7 +782,7 @@ def main() -> int:
     (site / ".nojekyll").touch()
 
     hist_path = site / "history.json"
-    history = json.loads(hist_path.read_text()) if hist_path.exists() else []
+    history = json.loads(hist_path.read_text(encoding="utf-8")) if hist_path.exists() else []
     history = [h for h in history if h.get("run_id") != run["run_id"]]  # a re-run replaces itself
     previous = max((h for h in history if h.get("name") == name), key=lambda h: h["started_ms"], default=None)
 
@@ -782,7 +790,7 @@ def main() -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "index.html").write_text(
         build_run_page(run, a, previous, previous_label_p95(site, previous)), encoding="utf-8")
-    (run_dir / "summary.json").write_text(json.dumps({**run, "analysis": {k: v for k, v in a.items() if k != "timeline"}}, indent=2))
+    (run_dir / "summary.json").write_text(json.dumps({**run, "analysis": {k: v for k, v in a.items() if k != "timeline"}}, indent=2), encoding="utf-8")
 
     history.append(run)
     history.sort(key=lambda h: h["started_ms"])
@@ -790,7 +798,7 @@ def main() -> int:
         for old in history[:-args.keep]:
             shutil.rmtree(site / old["path"], ignore_errors=True)
         history = history[-args.keep:]
-    hist_path.write_text(json.dumps(history, indent=1))
+    hist_path.write_text(json.dumps(history, indent=1), encoding="utf-8")
 
     start_url = f"{server}/{repo}/actions/workflows/{args.workflow_file}" if repo and args.workflow_file else None
     (site / "index.html").write_text(build_history_page(history, args.title, start_url), encoding="utf-8")
@@ -802,12 +810,12 @@ def main() -> int:
 
     out = env("GITHUB_OUTPUT")
     if out:
-        with open(out, "a") as fh:
+        with open(out, "a", encoding="utf-8") as fh:
             fh.write(f"status={run['status']}\nreport_path={run['path']}\n")
             fh.write(f"error_pct={t['error_pct']}\np95_ms={t['p95_ms']}\nthroughput={t['throughput']}\nsamples={t['samples']}\n")
     summary = env("GITHUB_STEP_SUMMARY")
     if summary:
-        with open(summary, "a") as fh:
+        with open(summary, "a", encoding="utf-8") as fh:
             fh.write(f"### {name} · run #{run['run_number']} · {'✅ Passed' if not failures else '❌ Failed'}\n\n")
             fh.write("| Samples | Req/s | Avg | p95 | p99 | Errors |\n|---:|---:|---:|---:|---:|---:|\n")
             fh.write(f"| {t['samples']:,} | {t['throughput']:.1f} | {t['avg_ms']:.0f} ms | {t['p95_ms']:.0f} ms | "

@@ -173,6 +173,22 @@ class BuildSite(unittest.TestCase):
         # Data embedded in <script> tags can't close them early.
         self.assertNotIn("</script><b>", history)
 
+    def test_embedded_json_cannot_break_out_of_its_script_tag(self):
+        nasty = ["</script><b>x", "<!--<script>", "]]>", "a & b", "line\u2028sep"]
+        embedded = br.embed_json({"names": nasty})
+        for ch in "<>&\u2028\u2029":
+            self.assertNotIn(ch, embedded)
+        self.assertEqual(json.loads(embedded), {"names": nasty})
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            write_jtl(jtl, [row(1_000_000, 5)])
+            p = self.run_build(site, jtl, "1-1", "--name", "<!--<script>", "--notes", "ünïcode ✅")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            history = Path(site, "index.html").read_text(encoding="utf-8")
+        data = history.split('<script type="application/json" id="data">', 1)[1].split("</script>", 1)[0]
+        self.assertNotIn("<", data)
+        self.assertIn("<!--<script>", json.dumps(json.loads(data), ensure_ascii=False))
+
 
 if __name__ == "__main__":
     unittest.main()

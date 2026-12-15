@@ -66,9 +66,11 @@ Builds the report page and adds it to the history on `gh-pages`.
 | `start-workflow` | this workflow | Workflow file for the **Start a test** button (`none` hides it). |
 | `run-id` | run id + attempt | Set this when one workflow run publishes more than one report. |
 | `report-dir` | `jmeter-report` | Local copy of this run's report, for `upload-artifact`. |
-| `token`, `repository` | `github.token`, this repo | Where to publish. The token needs `contents: write`. |
+| `token`, `repository` | `github.token`, this repo | Where to publish. The token needs `contents: write`, and is used only to push to `pages-branch` (see [What the token can do](getting-started.md#what-the-token-can-do-and-a-safe-first-publish)). |
 
 Outputs: `status` (`pass`/`fail`), `error-pct`, `p95-ms`, `throughput`, `samples`, `report-path`, `report-dir`.
+
+Needs `bash`, `git` and Python 3.8+ (`python3`, `python` or `py -3`). On Windows runners that means Git for Windows and Python.
 
 
 ## The history site
