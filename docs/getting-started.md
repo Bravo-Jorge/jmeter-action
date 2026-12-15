@@ -24,9 +24,16 @@ There are three things, and they can live in up to three places:
 | **Your test plans** (`.jmx`) and **the workflow** (`load-test.yml`) | Your team's repo: your service's repo, or a separate `load-tests` repo | Your team |
 | **The runner** that generates the load | A Linux machine on your network | Your team, or a shared company runner |
 
-When someone presses **Run workflow**, GitHub sends the job to a runner with the `jmeter` label. The `run` action runs your plan there, and the `report` action builds a report page and pushes it to the `gh-pages` branch of **the repo the workflow is in**. GitHub Pages turns that branch into the history site.
+When someone presses **Run workflow**, the example workflow runs two jobs:
+
+1. **`load-test`** runs on your runner with the `jmeter` label. The `run` action runs your plan there and uploads the results as an artifact. This job can only read the repo.
+2. **`report`** runs on a GitHub-hosted runner (`ubuntu-latest`). It downloads the results, and the `report` action builds a report page and pushes it to the `gh-pages` branch of **the repo the workflow is in**. GitHub Pages turns that branch into the history site.
+
+They're split for safety: a test plan can run any code, so the job that runs it never gets a token that can push to your repo.
 
 So each team repo gets its own history site, and the fork of the actions doesn't hold anyone's results.
+
+> **Your org must allow GitHub-hosted runners** for the `report` job. On a private repo, that job uses a minute or two of your Actions minutes per run. If hosted runners are turned off at your company, point `report`'s `runs-on` at a self-hosted runner instead, ideally a different machine from the one that runs the tests.
 
 > **Trying it for the first time?** You can do everything in the fork itself: put the workflow and a plan in the fork, and its `gh-pages` branch holds the history. Move to a team repo once it works.
 
@@ -224,22 +231,17 @@ Read the file name from a property too, so the same plan works locally and with 
 
 ### Secrets: tokens and passwords
 
-Don't pass secrets as properties. JMeter writes every property into `jmeter.log`, for example `Setting JMeter property: token=…`, and the example workflow uploads that log as an artifact that anyone with read access can download. GitHub hides secrets in the job's log, but not inside artifacts.
-
-Pass them as environment variables instead, and read them in the plan with Groovy:
+Store the secret as a repo secret (**Settings → Secrets and variables → Actions**), pass it as a property, and read it in the plan like any other:
 
 ```yaml
-- name: Run the test
-  uses: <your-org>/jmeter-action/run@v1
-  env:
-    API_TOKEN: ${{ secrets.LOADTEST_API_TOKEN }}
-  with:
-    ...
+properties: |
+  host=${{ inputs.host }}
+  api_token=${{ secrets.LOADTEST_API_TOKEN }}
 ```
 
-In an HTTP Header Manager: Name `Authorization`, Value `Bearer ${__groovy(System.getenv('API_TOKEN'))}`.
+In an HTTP Header Manager: Name `Authorization`, Value `Bearer ${__P(api_token,)}`.
 
-This works in local mode. In distributed mode the workers don't see the runner's environment, so use a low-value test account and accept that its credentials end up in the log.
+This is safe to do: GitHub hides the value in the job log, and the `run` action keeps JMeter from writing properties into `jmeter.log`, which is uploaded as an artifact. Two limits remain. In distributed mode the property is sent to every worker, so anyone who controls a worker machine can see it. And a test plan can read any property, so only run plans you trust. Use a dedicated test account with as little access as possible.
 
 ### Name your requests well
 
@@ -272,7 +274,9 @@ In the repo that holds your plans:
 3. Change the defaults to match your service: `test_plan` (for example `tests/checkout.jmx`), `host`, and `environment`.
 4. Commit and push to the default branch. A manual workflow only appears in the Actions tab once it's on the default branch.
 
-The workflow needs `permissions: contents: write` (it's already in the example) so the report action can push to `gh-pages`. If your org blocks that, an admin can allow it under **Settings → Actions → General → Workflow permissions**.
+Only the `report` job gets `permissions: contents: write` (it's already in the example), so it can push to `gh-pages`. Keep it that way: don't move that permission to the top of the file, where the job on your runner would get it too. If your org blocks write permissions, an admin can allow them under **Settings → Actions → General → Workflow permissions**.
+
+**Distributed mode needs RMI SSL**, because a worker runs whatever plan it's sent. Set up the keystore and the two repo secrets as described in the [README](../README.md#distributed-mode) before you fill in the **workers** box. Local mode needs none of this.
 
 ## 6. Run it and turn on the site
 
@@ -281,7 +285,7 @@ The workflow needs `permissions: contents: write` (it's already in the example) 
 3. The first run creates the `gh-pages` branch. Turn on the site: **Settings → Pages → Build and deployment → Deploy from a branch**, then pick `gh-pages` and `/ (root)`.
 4. After a minute or two, the site is at `https://<owner>.github.io/<repo>/` (the Pages settings show the exact address). Its **▶ Start a test** button opens the Run form.
 
-GitHub Pages from a private repo needs a paid plan, and the site is public unless your company is on Enterprise Cloud, which can limit it to people with access to the repo. Without Pages, the report is still in each run's artifact (`jmeter-results-<run number>`): download it and open `jmeter-report/index.html`.
+GitHub Pages from a private repo needs a paid plan, and the site is public unless your company is on Enterprise Cloud, which can limit it to people with access to the repo. Without Pages, the report is still in each run's `jmeter-report-<run number>` artifact: download it and open `index.html`.
 
 ## 7. Read the report
 
@@ -315,7 +319,7 @@ A green ▼ or ▲ is better than last time; red is worse. "First run of this te
 
 **Errors** (only when there were errors) groups failures by response code and message, with the request where each one was first seen and its share of all errors. A failed assertion shows up here with its message, for example `Test failed: code expected to match /2\d\d/`. When the run failed, this table moves up above Requests.
 
-**Load generators** (only in distributed mode) has the same columns per worker. One worker much worse than the others was probably overloaded itself; that's a problem with the test setup, not with your system.
+**Load generators** (only in distributed mode) has the same columns per worker. One worker much worse than the others was probably overloaded itself; that's a problem with the test setup, not with your system. Workers are shown as `generator-1`, `generator-2` and so on, so machine names don't end up on a public site. In a private repo, set `hide-hosts: "false"` on `run` to see their real names.
 
 ### Passed or failed
 
@@ -335,7 +339,7 @@ Numbers are only comparable between runs with the same load. If you ran 10 users
 
 ### Raw data
 
-Each run in Actions keeps an artifact for 30 days with `results.jtl` (every request), `jmeter.log`, and the report. On the site, `runs/<run-id>/summary.json` holds every number from a run, for your own scripts.
+Each run in Actions keeps two artifacts for 30 days: `jmeter-results-<run number>` with `results.jtl` (every request) and `jmeter.log`, and `jmeter-report-<run number>` with the report. On the site, `runs/<run-id>/summary.json` holds every number from a run, for your own scripts.
 
 ## 8. More than one test plan
 
@@ -366,9 +370,11 @@ The example workflow's form has a `test_plan` box, so one workflow can run any p
 | "Load test" isn't in the Actions tab | The workflow file isn't on the default branch yet, or Actions is turned off for the repo or fork. |
 | `Unable to resolve action …@v1` | The fork has no `v1` tag ([step 2](#2-fork-the-actions)), or a private fork doesn't allow other repos to use it. |
 | `JMeter produced no results` | The plan didn't run. The step prints the end of `jmeter.log`; common causes are a bad path in `test_plan`, a missing plugin, or a missing data file. |
-| A setting from the form had no effect | The property name in `properties` and in `${__P(...)}` don't match, or the field isn't using `${__P(...)}`. Search `jmeter.log` for `Setting JMeter property` to see what was passed. |
+| A setting from the form had no effect | The property name in `properties` and in `${__P(...)}` don't match, or the field isn't using `${__P(...)}`. Run the plan on your laptop with the same `-J` values to check ([how](#check-a-plan-before-you-push-it)). |
+| `Distributed mode needs RMI SSL` | The workers box was filled in, but the keystore secrets aren't set. See the [README](../README.md#distributed-mode). |
 | Every request fails with `Non HTTP response code: java.net.UnknownHostException` | The runner can't resolve the host. Check `host`, and try `curl` from the runner. |
 | The test stops after a few seconds | The Thread Group's Loop Count isn't Infinite, or Specify Thread lifetime isn't ticked. |
-| The report step fails with a push error | The workflow has no `contents: write` permission, or the org blocks it. |
+| The `report` job fails with a push error | The `report` job has no `contents: write` permission, or the org blocks it. |
+| The `report` job waits forever | Your org doesn't allow GitHub-hosted runners. Point `report`'s `runs-on` at a self-hosted runner. |
 | The site shows 404 | Pages isn't turned on for `gh-pages`, or the first deploy hasn't finished. Check **Settings → Pages**. |
 | Throughput stops rising, but the system looks fine | The runner is the bottleneck. Use a bigger machine, raise `heap`, or use distributed mode. |
