@@ -11,6 +11,7 @@ This guide takes you from nothing to a load test you can start with a button, an
 7. [Read the report](#7-read-the-report)
 8. [More than one test plan](#8-more-than-one-test-plan)
 9. [Troubleshooting](#9-troubleshooting)
+10. [Already running JMeter? Use only the report](#10-already-running-jmeter-use-only-the-report)
 
 Every input and output is listed in the [reference](reference.md). Distributed mode (more than one load generator) is in the [README](../README.md#distributed-mode).
 
@@ -34,6 +35,8 @@ They're split for safety: a test plan can run any code, so the job that runs it 
 So each team repo gets its own history site, and the fork of the actions doesn't hold anyone's results.
 
 > **Your org must allow GitHub-hosted runners** for the `report` job. On a private repo, that job uses a minute or two of your Actions minutes per run. If hosted runners are turned off at your company, point `report`'s `runs-on` at a self-hosted runner instead, ideally a different machine from the one that runs the tests.
+
+> **Already have JMeter running in CI, or only Windows runners?** You can skip the `run` action and the runner setup, and use only the report. See [section 10](#10-already-running-jmeter-use-only-the-report).
 
 > **Trying it for the first time?** You can do everything in the fork itself: put the workflow and a plan in the fork, and its `gh-pages` branch holds the history. Move to a team repo once it works.
 
@@ -378,3 +381,89 @@ The example workflow's form has a `test_plan` box, so one workflow can run any p
 | The `report` job waits forever | Your org doesn't allow GitHub-hosted runners. Point `report`'s `runs-on` at a self-hosted runner. |
 | The site shows 404 | Pages isn't turned on for `gh-pages`, or the first deploy hasn't finished. Check **Settings → Pages**. |
 | Throughput stops rising, but the system looks fine | The runner is the bottleneck. Use a bigger machine, raise `heap`, or use distributed mode. |
+
+## 10. Already running JMeter? Use only the report
+
+The `report` action doesn't care how the test ran. It only needs the results file (`.jtl`). So if you already run JMeter some other way, such as another action, a script or a Windows runner, keep that, and add the report on the end.
+
+You don't need sections 2 to 4 for this: no fork (you can use `Bravo-Jorge/jmeter-action/report@v1` directly, or your fork's path), no Linux runner, and no changes to your plans.
+
+### What the results file must look like
+
+The report reads **CSV with a header row**, whose first line starts with `timeStamp`. That's JMeter's default, so most `.jtl` files already work. Open yours and check the first line:
+
+```
+timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,...
+```
+
+If it starts with `<?xml` instead, or has no header, add these to the JMeter command line (or to `user.properties`) in your existing setup:
+
+```
+-Jjmeter.save.saveservice.output_format=csv
+-Jjmeter.save.saveservice.print_field_names=true
+```
+
+Add `-Jjmeter.save.saveservice.hostname=true` too if you use several load generators and want the per-generator table. Windows line endings are fine.
+
+### Finding where your setup writes it
+
+Look for JMeter's `-l` option in the action or script you use now: `-l results/results.jtl` means the file is at `results/results.jtl`, relative to the folder JMeter was started in. If you can't tell, add this step after the test on a Windows runner, and it lists every `.jtl` under the workspace:
+
+```yaml
+- name: Find the results file
+  shell: pwsh
+  run: Get-ChildItem -Recurse -Filter *.jtl | Select-Object FullName, Length
+```
+
+### The workflow
+
+Two jobs, like the example workflow: your existing test job, which uploads the results, and a report job on GitHub's Ubuntu runner, which publishes them. Add to your existing workflow:
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  load-test:
+    runs-on: [self-hosted, windows]           # whatever you use now
+    steps:
+      - uses: actions/checkout@v7
+      # ... your existing JMeter step(s) ...
+      - name: Hand the results to the report job
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: results/results.jtl           # where your setup writes it
+          retention-days: 30
+
+  report:
+    needs: load-test
+    if: always()                              # report failed runs too
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write                         # pushes the report to gh-pages
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: jmeter-results
+      - uses: Bravo-Jorge/jmeter-action/report@v1
+        with:
+          jtl: jmeter-results/results.jtl     # the file name, inside the downloaded folder
+          test-plan: tests/checkout.jmx       # only its file name is used, as the test name
+          environment: staging
+          threads: "50"                       # shown in the history; match your test
+          max-error-pct: "5"
+          max-p95-ms: "800"
+```
+
+Notes:
+
+- **`jtl` is the file's name inside `jmeter-results/`.** `upload-artifact` keeps only the file name for a single file, so `results/results.jtl` downloads as `jmeter-results/results.jtl`.
+- **`test-plan` or `name`** decides which test the run belongs to in the history ([section 8](#8-more-than-one-test-plan)). If your workflow runs several plans, give each its own name.
+- **`threads`** and **`parameters`** are only labels on the report. The report can't know them from the `.jtl`, so pass what your test used. If your workflow has inputs for them, use those: `threads: ${{ inputs.threads }}`.
+- **The report job runs on GitHub's Ubuntu runner**, which your organization must allow. It needs no access to your network, only to GitHub. It doesn't run on Windows runners.
+- **`if: always()`** on the report job means a run with errors still gets a report. If the test job produced no `.jtl` at all, the download fails and there's no report, which is what you want.
+
+Then carry on from [section 6](#6-run-it-and-turn-on-the-site): run it once, turn on Pages, and read the report.

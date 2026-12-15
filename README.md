@@ -78,6 +78,8 @@ jobs:
 
 Every input and output is listed in the **[reference](docs/reference.md)**.
 
+**Already running JMeter another way** (another action, a script, Windows runners)? Use only the `report` action: see [the guide](docs/getting-started.md#10-already-running-jmeter-use-only-the-report).
+
 ## Self-hosted runners
 
 The actions run on **Linux** machines you control, so tests can reach internal systems. Each runner needs:
