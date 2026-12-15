@@ -6,7 +6,7 @@ All notable changes to these actions. Versions follow [semantic versioning](http
 
 ### Changed
 - Redesigned the report pages.
-  - History page: a card for each test with its latest result, change since its previous run and a p95 sparkline; click a card to focus on that test. With all tests shown, the trend charts draw one line per test instead of mixing different plans into one line, and the headline tiles only appear for a single test.
+  - History page: a card for each test with its latest result (p95, average, throughput, errors), change since its previous run and a p95 sparkline; an average response time trend chart next to p95; click a card to focus on that test. With all tests shown, the trend charts draw one line per test instead of mixing different plans into one line, and the headline tiles only appear for a single test.
   - Trend charts and run charts draw the p95 and error-rate limits as dashed lines, and mark runs that broke their limits.
   - Run report: a verdict banner at the top lists exactly which limit was broken; the tile for a broken limit is highlighted; the response-time chart is full width; errors move up when the run failed.
   - Requests table: slowest p95 first, with a bar and the change in p95 against the previous run of the same test.

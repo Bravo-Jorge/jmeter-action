@@ -303,7 +303,7 @@ function delta(cur, prev, key, lowerIsBetter, fmt, short) {
   const better = lowerIsBetter ? d < 0 : d > 0;
   const arrow = d > 0 ? "▲" : "▼";
   const rel = prev[key] ? d / prev[key] * 100 : null;
-  if (short && rel !== null && Math.abs(rel) < 1) return '<div class="delta">≈ same</div>';
+  if (rel !== null && Math.abs(rel) < 1) return `<div class="delta">${short ? "≈ same" : "About the same as previous run"}</div>`;
   const pct = rel !== null ? ` (${d > 0 ? "+" : ""}${rel.toFixed(0)}%)` : "";
   return `<div class="delta ${better ? "better" : "worse"}">${arrow} ${short ? pct.trim().replace(/[()]/g, "") || fmt(Math.abs(d)) : fmt(Math.abs(d)) + pct + " vs previous run"}</div>`;
 }
@@ -321,6 +321,7 @@ function renderCards() {
       <div class="tc-meta">Run #${Charts.escapeHtml(cur.run_number)} · ${Charts.escapeHtml(ago(cur.started_ms))}${env} · ${mine.length} run${mine.length === 1 ? "" : "s"}</div>
       <div class="tc-stats">
         <div><div class="k">p95</div><div class="v">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf, true)}</div>
+        <div><div class="k">Average</div><div class="v">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf, true)}</div>
         <div><div class="k">Throughput</div><div class="v">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, rpsf, true)}</div>
         <div><div class="k">Errors</div><div class="v">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts", true)}</div>
       </div>
@@ -355,6 +356,7 @@ function render() {
       <div class="tile"><div class="label">Latest run of ${Charts.escapeHtml(cur.name)}</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
         <div class="delta">${badge(cur)} ${Charts.escapeHtml(stamp(cur.started_ms))}</div></div>
       <div class="tile"><div class="label">p95 response time</div><div class="value">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf)}</div>
+      <div class="tile"><div class="label">Average response time</div><div class="value">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf)}</div>
       <div class="tile"><div class="label">Throughput</div><div class="value">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, rpsf)}</div>
       <div class="tile"><div class="label">Error rate</div><div class="value">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts")}</div>`;
   }
@@ -372,13 +374,15 @@ function render() {
   const tests = single ? [chosen] : plans.filter((p) => list.some((r) => r.name === p));
   // Several tests share one time axis; each test is its own line, drawn through the other tests' runs.
   const seriesFor = (key) => tests.map((p) => ({
-    name: single ? {p95_ms: "p95 response time", throughput: "Throughput", error_pct: "Error rate"}[key] : p,
+    name: single ? {p95_ms: "p95 response time", avg_ms: "Average response time", throughput: "Throughput", error_pct: "Error rate"}[key] : p,
     color: single ? "var(--series-1)" : color(p),
     values: list.map((r) => r.name === p ? r[key] : null),
   }));
   const common = {x, xFormat: xf, markers: list.length <= 60, onClick: open, tableHeader: "Run", failed, connectGaps: !single};
   Charts.lineChart(document.getElementById("h-p95"), {...common, label: "p95 response time by run",
     yFormat: msf, refLines: single ? [{name: "Limit", value: latest.max_p95_ms}] : [], series: seriesFor("p95_ms")});
+  Charts.lineChart(document.getElementById("h-avg"), {...common, label: "Average response time by run",
+    yFormat: msf, series: seriesFor("avg_ms")});
   Charts.lineChart(document.getElementById("h-tp"), {...common, label: "Throughput by run",
     yFormat: rpsf, series: seriesFor("throughput")});
   Charts.lineChart(document.getElementById("h-err"), {...common, label: "Error rate by run",
@@ -677,8 +681,9 @@ def build_history_page(runs: list[dict], title: str, start_url: str | None) -> s
 
 <div class="tiles" id="tiles"></div>
 
-<div class="grid-3">
+<div class="grid-2 trends">
   <section class="card"><h2>p95 response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-p95"></div></section>
+  <section class="card"><h2>Average response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-avg"></div></section>
   <section class="card"><h2>Throughput</h2><p class="sub">Requests per second, higher is better</p><div id="h-tp"></div></section>
   <section class="card"><h2>Error rate</h2><p class="sub">Share of failed requests, lower is better</p><div id="h-err"></div></section>
 </div>
