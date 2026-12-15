@@ -7,17 +7,17 @@
 
 **[See it live →](https://bravo-jorge.github.io/jmeter-action/)** (this repo's own validation runs)
 
-![History page: trend charts for p95, throughput and error rate across runs, and a table of every run](docs/images/history.png)
+![History page: a card per test with its latest result and p95 trend, then trend charts with one line per test](docs/images/history.png)
 
 ## What you get
 
 - **A Run button with a form.** Pick the test plan, users, duration and limits, then run. No JMeter install on anyone's laptop.
-- **A report for every run.** Headline numbers compared with the last run, charts over time, per-request percentiles, the top errors, and a per-machine breakdown for distributed tests.
-- **A history page.** Every run in one table, with trend charts that show whether things are getting faster or slower. It's plain static files on GitHub Pages, so there's no server or database to run.
+- **A report for every run.** A pass/fail verdict that names the limit that was broken, headline numbers compared with the last run, charts over time with the limit drawn in, every request slowest first with its change since the last run, the top errors, and a per-machine breakdown for distributed tests.
+- **A history page.** A card for each test plan with its latest result and trend, trend charts with one line per test (so different plans are never mixed), and every run in one table. It's plain static files on GitHub Pages, so there's no server or database to run.
 - **Pass/fail limits.** Set a maximum error rate or p95, and a run that breaks one is marked **Failed** and fails the workflow.
 - **Distributed mode.** Spread the load across `jmeter-server` workers when one machine isn't enough. A Docker setup for the workers is included.
 
-![A run's report: headline numbers, response time and throughput over the run](docs/images/report.png)
+![A run's report: the failed verdict, headline numbers with the broken limit marked, and response time over the run with the p95 limit line](docs/images/report.png)
 
 ## Quick start
 
@@ -40,7 +40,7 @@ jobs:
   load-test:                                      # on your runner, read-only
     runs-on: [self-hosted, linux, jmeter]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - id: jmeter
@@ -51,7 +51,7 @@ jobs:
           properties: |
             host=${{ inputs.host }}
             threads=${{ inputs.threads }}
-      - uses: actions/upload-artifact@v4          # hands the results to the next job
+      - uses: actions/upload-artifact@v7          # hands the results to the next job
         with:
           name: jmeter-results-${{ github.run_number }}
           path: jmeter-results
@@ -62,7 +62,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: jmeter-results-${{ github.run_number }}
           path: jmeter-results

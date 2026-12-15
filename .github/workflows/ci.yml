@@ -15,14 +15,14 @@ jobs:
     name: Report builder tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: python3 -m unittest discover -s tests -v
 
   lint:
     name: Lint scripts and workflows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: shellcheck
         run: shellcheck -S warning run/*.sh report/*.sh workers/entrypoint.sh
       - name: actionlint
@@ -32,7 +32,7 @@ jobs:
     name: Real JMeter run (local mode, build only)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Start a test target on this runner
         run: |
@@ -76,7 +76,7 @@ jobs:
           [ "$STATUS" = "pass" ] || { echo "::error::Run didn't pass"; exit 1; }
           [ -f "$REPORT_DIR/index.html" ] || { echo "::error::No report page"; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: smoke-report

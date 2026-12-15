@@ -42,12 +42,17 @@
   }
 
   // opts: { x: [...], xFormat(v, i, short), series: [{ name, color, values }], yFormat(v),
-  //         yTick(v), markers, onClick(i), tableHeader }
+  //         yTick(v), markers, onClick(i), tableHeader, height,
+  //         refLines: [{ name, value }]   dashed limit lines, named at the right end
+  //         failed: [bool]                runs to mark with a failure marker
+  //         connectGaps                   draw each series through missing points }
   function lineChart(root, opts) {
     const series = opts.series;
     const n = opts.x.length;
     const yFormat = opts.yFormat || compact;
     const yTick = opts.yTick || compact;
+    const refs = (opts.refLines || []).filter((r) => r && r.value != null && isFinite(r.value));
+    const failed = opts.failed || [];
 
     root.innerHTML = "";
     if (series.length > 1) {
@@ -58,6 +63,7 @@
     }
     const box = document.createElement("div");
     box.className = "chart";
+    if (opts.height) box.style.height = opts.height + "px";
     root.appendChild(box);
 
     if (n === 0) {
@@ -75,10 +81,11 @@
       const H = box.clientHeight || 240;
       let maxY = 0;
       series.forEach((s) => s.values.forEach((v) => { if (v != null && v > maxY) maxY = v; }));
+      refs.forEach((r) => { if (r.value > maxY) maxY = r.value; });
       const ticks = niceTicks(maxY, 4);
       const top = ticks[ticks.length - 1] || 1;
       const labelW = Math.max(...ticks.map((t) => yTick(t).length)) * 7 + 8;
-      const m = { l: labelW, r: 12, t: 8, b: 24 };
+      const m = { l: labelW, r: 12, t: refs.length ? 18 : 8, b: 24 };
       const pw = W - m.l - m.r;
       const ph = H - m.t - m.b;
       const xs = (i) => m.l + (n === 1 ? pw / 2 : (i / (n - 1)) * pw);
@@ -105,11 +112,17 @@
         lbl.textContent = opts.xFormat ? opts.xFormat(opts.x[i], i, true) : String(opts.x[i]);
       });
 
+      // Limit lines sit over the grid and under the data, named at the right end.
+      refs.forEach((r) => {
+        const y = ys(r.value);
+        el("line", { x1: m.l, x2: W - m.r, y1: y, y2: y, class: "refline" }, svg);
+      });
+
       series.forEach((s) => {
         let d = "";
         let pen = false;
         s.values.forEach((v, i) => {
-          if (v == null) { pen = false; return; }
+          if (v == null) { if (!opts.connectGaps) pen = false; return; }
           d += (pen ? "L" : "M") + xs(i).toFixed(1) + " " + ys(v).toFixed(1);
           pen = true;
         });
@@ -119,6 +132,19 @@
             if (v != null) el("circle", { cx: xs(i), cy: ys(v), r: 4, fill: s.color, class: "dot" }, svg);
           });
         }
+        // Failed runs: a critical ring with a cross, so the state never rests on colour alone.
+        s.values.forEach((v, i) => {
+          if (v == null || !failed[i]) return;
+          const g = el("g", { class: "fail-mark", transform: `translate(${xs(i).toFixed(1)} ${ys(v).toFixed(1)})` }, svg);
+          el("circle", { r: 6 }, g);
+          el("path", { d: "M-2.5 -2.5L2.5 2.5M2.5 -2.5L-2.5 2.5" }, g);
+        });
+      });
+
+      // Limit names go on top of the data, with a halo so a line passing behind can't hide them.
+      refs.forEach((r) => {
+        const lbl = el("text", { x: W - m.r, y: ys(r.value) - 5, "text-anchor": "end", class: "reflabel" }, svg);
+        lbl.textContent = r.name + " " + yFormat(r.value);
       });
 
       const cross = el("line", { y1: m.t, y2: m.t + ph, class: "crosshair", visibility: "hidden" }, svg);
@@ -146,7 +172,10 @@
         const head = opts.xFormat ? opts.xFormat(opts.x[i], i, false) : String(opts.x[i]);
         tip.innerHTML = `<div class="t-head">${escapeHtml(head)}</div>` + series.map((s) =>
           `<div class="t-row"><i style="background:${s.color}"></i>${escapeHtml(s.name)}<b>${s.values[i] == null ? "–" : escapeHtml(yFormat(s.values[i]))}</b></div>`
-        ).join("") + (opts.onClick ? '<div class="t-head" style="margin:4px 0 0">Click to open</div>' : "");
+        ).join("") + refs.map((r) =>
+          `<div class="t-row"><i class="ref"></i>${escapeHtml(r.name)}<b>${escapeHtml(yFormat(r.value))}</b></div>`
+        ).join("") + (failed[i] ? '<div class="t-row t-fail">✕ Failed its limits</div>' : "")
+          + (opts.onClick ? '<div class="t-head" style="margin:4px 0 0">Click to open</div>' : "");
         tip.style.display = "block";
         const scale = box.clientWidth / W;
         let left = x * scale + 12;
@@ -172,12 +201,41 @@
     // Table view of the same numbers.
     const det = document.createElement("details");
     det.className = "data";
-    const head = `<tr><th class="left">${escapeHtml(opts.tableHeader || "Point")}</th>` + series.map((s) => `<th>${escapeHtml(s.name)}</th>`).join("") + "</tr>";
+    const hasFail = failed.some(Boolean);
+    const head = `<tr><th class="left">${escapeHtml(opts.tableHeader || "Point")}</th>` + series.map((s) => `<th>${escapeHtml(s.name)}</th>`).join("") +
+      refs.map((r) => `<th>${escapeHtml(r.name)}</th>`).join("") + (hasFail ? '<th class="left">Result</th>' : "") + "</tr>";
     const rows = opts.x.map((xv, i) => `<tr><td>${escapeHtml(opts.xFormat ? opts.xFormat(xv, i, false) : xv)}</td>` +
-      series.map((s) => `<td>${s.values[i] == null ? "–" : escapeHtml(yFormat(s.values[i]))}</td>`).join("") + "</tr>").join("");
+      series.map((s) => `<td>${s.values[i] == null ? "–" : escapeHtml(yFormat(s.values[i]))}</td>`).join("") +
+      refs.map((r) => `<td>${escapeHtml(yFormat(r.value))}</td>`).join("") +
+      (hasFail ? `<td class="left">${failed[i] ? "Failed" : "Passed"}</td>` : "") + "</tr>").join("");
     det.innerHTML = `<summary>Show data</summary><div class="scroll"><table><thead>${head}</thead><tbody>${rows}</tbody></table></div>`;
     root.appendChild(det);
   }
 
-  window.Charts = { lineChart, compact, escapeHtml };
+  // A tiny trend line with no axes, for the test cards. The last point is dotted;
+  // failed runs get the same failure marker as the full charts.
+  function sparkline(root, values, opts) {
+    opts = opts || {};
+    const W = 160, H = 36, pad = 5;
+    const vals = values.filter((v) => v != null);
+    root.innerHTML = "";
+    if (!vals.length) return;
+    const max = Math.max(...vals), min = Math.min(...vals);
+    const span = max - min || 1;
+    const n = values.length;
+    const xs = (i) => pad + (n === 1 ? (W - 2 * pad) / 2 : (i / (n - 1)) * (W - 2 * pad));
+    const ys = (v) => H - pad - ((v - min) / span) * (H - 2 * pad);
+    const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, class: "spark", role: "img", "aria-label": opts.label || "" }, root);
+    let d = "";
+    values.forEach((v, i) => { if (v != null) d += (d ? "L" : "M") + xs(i).toFixed(1) + " " + ys(v).toFixed(1); });
+    el("path", { d, fill: "none", stroke: opts.color || "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+    (opts.failed || []).forEach((f, i) => {
+      if (!f || values[i] == null) return;
+      el("circle", { cx: xs(i), cy: ys(values[i]), r: 3, class: "spark-fail" }, svg);
+    });
+    const last = n - 1;
+    if (values[last] != null) el("circle", { cx: xs(last), cy: ys(values[last]), r: 3.5, fill: opts.color || "var(--series-1)", class: "dot" }, svg);
+  }
+
+  window.Charts = { lineChart, sparkline, compact, escapeHtml };
 })();

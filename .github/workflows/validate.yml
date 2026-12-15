@@ -51,7 +51,7 @@ jobs:
       dist-workers: ${{ steps.dist.outputs.worker-count }}
       runner-name: ${{ runner.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -187,7 +187,7 @@ jobs:
       # ------------------------------------------------------------------ tidy up
       - name: Keep the results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: validation-results-${{ github.run_number }}
           path: |
@@ -209,11 +209,11 @@ jobs:
     permissions:
       contents: write   # pushes the reports to the gh-pages branch
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false   # the report action brings its own token
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: validation-results-${{ github.run_number }}
           path: .
@@ -265,7 +265,7 @@ jobs:
 
       - name: Keep the reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: validation-reports-${{ github.run_number }}
           path: |
