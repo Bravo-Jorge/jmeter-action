@@ -10,6 +10,14 @@
   --border: rgba(11, 11, 11, 0.10);
   --series-1: #257de0;
   --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+  --series-7: #6a4ce2;
+  --series-8: #ec4647;
+  --critical-bg: #fdeeee;
+  --good-bg: #ebf7ec;
   --good: #0aac23;
   --good-text: #006c10;
   --critical: #dc3c3d;
@@ -28,6 +36,14 @@
     --border: rgba(255, 255, 255, 0.10);
     --series-1: #338ced;
     --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
+    --series-5: #e24d8b;
+    --series-6: #0aac23;
+    --series-7: #9887ef;
+    --series-8: #eb6263;
+    --critical-bg: #2c1515;
+    --good-bg: #122416;
     --good-text: #53c556;
     --critical-text: #eb6263;
     --link: #6aabf1;
@@ -44,6 +60,14 @@
   --border: rgba(255, 255, 255, 0.10);
   --series-1: #338ced;
   --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+  --series-7: #9887ef;
+  --series-8: #eb6263;
+  --critical-bg: #2c1515;
+  --good-bg: #122416;
   --good-text: #53c556;
   --critical-text: #eb6263;
   --link: #6aabf1;
@@ -162,3 +186,67 @@ select {
   border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
 }
 footer { color: var(--text-secondary); font-size: 12px; margin-top: 24px; }
+
+/* Limits and failures on charts */
+.chart .refline { stroke: var(--text-secondary); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.chart .reflabel { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums;
+  paint-order: stroke; stroke: var(--surface-1); stroke-width: 4px; stroke-linejoin: round; }
+.chart .fail-mark circle { fill: var(--surface-1); stroke: var(--critical-text); stroke-width: 2; }
+.chart .fail-mark path { stroke: var(--critical-text); stroke-width: 1.8; stroke-linecap: round; }
+.tooltip .t-row i.ref { width: 12px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--text-secondary); }
+.tooltip .t-fail { color: var(--critical-text); font-weight: 600; margin-top: 2px; }
+
+/* Verdict banner on a run's report */
+.verdict {
+  display: flex; gap: 14px; align-items: flex-start;
+  border-radius: 12px; padding: 14px 18px; margin-bottom: 16px;
+  border: 1px solid var(--border);
+}
+.verdict.pass { background: var(--good-bg); }
+.verdict.fail { background: var(--critical-bg); }
+.verdict .icon { font-size: 18px; font-weight: 700; line-height: 1.4; }
+.verdict.pass .icon, .verdict.pass h2 { color: var(--good-text); }
+.verdict.fail .icon, .verdict.fail h2 { color: var(--critical-text); }
+.verdict h2 { font-size: 16px; margin: 0; font-weight: 600; }
+.verdict ul { margin: 4px 0 0; padding-left: 18px; }
+.verdict p { margin: 2px 0 0; color: var(--text-secondary); }
+
+/* A tile whose number broke a limit */
+.tile.breach { border-color: var(--critical-text); box-shadow: inset 3px 0 0 var(--critical-text); }
+.tile .limit { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+.tile.breach .limit { color: var(--critical-text); font-weight: 600; }
+
+/* Test cards on the history page */
+.section-title { font-size: 13px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; margin: 4px 0 8px; }
+.tests { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 20px; }
+.test-card {
+  text-align: left; font: inherit; color: inherit; cursor: pointer;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+  padding: 14px 16px; display: flex; flex-direction: column; gap: 8px;
+}
+.test-card:hover { border-color: var(--axis); }
+.test-card[aria-pressed="true"] { border-color: var(--series-1); box-shadow: 0 0 0 1px var(--series-1); }
+.test-card .tc-head { display: flex; align-items: center; gap: 8px; }
+.test-card .tc-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-card .tc-head .badge { margin-left: auto; flex: none; }
+.test-card .swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.test-card .tc-meta { color: var(--text-secondary); font-size: 12px; }
+.test-card .tc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.test-card .tc-stats .k { color: var(--text-secondary); font-size: 12px; }
+.test-card .tc-stats .v { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.test-card .tc-stats .v small { font-size: 12px; font-weight: 500; color: var(--text-secondary); margin-left: 1px; }
+.test-card .tc-stats .delta { font-size: 11px; margin: 0; }
+.test-card .tc-spark { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 11px; }
+.spark { width: 160px; height: 36px; display: block; flex: none; }
+.spark .spark-fail { fill: var(--surface-1); stroke: var(--critical-text); stroke-width: 1.5; }
+.hint { color: var(--text-secondary); font-size: 13px; margin: 0 0 16px; }
+
+/* Per-request table on a run's report */
+td.bar-cell { min-width: 140px; }
+.bar { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.bar i { display: block; height: 8px; border-radius: 4px; background: var(--series-1); }
+.bar .track { flex: 1; display: flex; justify-content: flex-start; min-width: 60px; max-width: 120px; }
+td .delta { font-size: 12px; }
+td .delta.flat { color: var(--text-secondary); }
+tr.failed-run td:first-child { box-shadow: inset 3px 0 0 var(--critical-text); }
+.dot-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
