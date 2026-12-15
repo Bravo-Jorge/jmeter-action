@@ -33,25 +33,44 @@ Anyone with write access to the repo can start tests. Each runner takes one test
 
 ## How it works
 
-The example workflow is two steps, one per action:
+The example workflow is two jobs, one per action. The test runs on your runner with read-only access, and a GitHub-hosted job publishes the report, so a test plan (which can run any code) never gets a token that can push:
 
 ```yaml
-- id: jmeter
-  uses: Bravo-Jorge/jmeter-action/run@v1        # runs the test
-  with:
-    test-plan: tests/checkout.jmx
-    workers: ${{ inputs.workers }}               # blank = run on this machine
-    properties: |
-      host=${{ inputs.host }}
-      threads=${{ inputs.threads }}
+jobs:
+  load-test:                                      # on your runner, read-only
+    runs-on: [self-hosted, linux, jmeter]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: jmeter
+        uses: Bravo-Jorge/jmeter-action/run@v1    # runs the test
+        with:
+          test-plan: tests/checkout.jmx
+          workers: ${{ inputs.workers }}           # blank = run on this machine
+          properties: |
+            host=${{ inputs.host }}
+            threads=${{ inputs.threads }}
+      - uses: actions/upload-artifact@v7          # hands the results to the next job
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: jmeter-results
 
-- uses: Bravo-Jorge/jmeter-action/report@v1     # builds the report, adds it to the history
-  with:
-    jtl: ${{ steps.jmeter.outputs.jtl }}
-    test-plan: tests/checkout.jmx
-    threads: ${{ inputs.threads }}
-    worker-count: ${{ steps.jmeter.outputs.worker-count }}
-    max-error-pct: "5"
+  report:                                         # on GitHub's runner, can push
+    needs: load-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: jmeter-results
+      - uses: Bravo-Jorge/jmeter-action/report@v1 # builds the report, adds it to the history
+        with:
+          jtl: jmeter-results/results.jtl
+          test-plan: tests/checkout.jmx
+          max-error-pct: "5"
 ```
 
 - **`run`** finds JMeter on the runner, or downloads it once and checks the download. It passes your properties into the plan and runs the test. In distributed mode, it first checks that every worker answers.
@@ -69,7 +88,9 @@ The actions run on **Linux** machines you control, so tests can reach internal s
 
 **Locked-down networks:** install JMeter on the runner yourself, with any plugins your plans need. Then set `JMETER_HOME=/path/to/jmeter` in the runner's `.env` file, and the action never downloads anything.
 
-**Keep test repos private**, or require approval for workflows from outside contributors (**Settings → Actions → General**). Self-hosted runners run whatever code a workflow gives them.
+**Keep test repos private**, or require approval for workflows from outside contributors (**Settings → Actions → General → Require approval for all external contributors**). Self-hosted runners run whatever code a workflow gives them, and a pull request from a fork runs the fork's own copy of the workflows.
+
+**Public repos:** by default (`hide-hosts: true`), `run` masks worker and runner addresses in the job log and renames machines in the results to `generator-1`, `generator-2`..., and `jmeter.log` never records the machine's IP, hostname or folders.
 
 **Is the runner the bottleneck?** If throughput stops rising while the system under test looks healthy, the load generator is probably maxed out. Use a bigger machine, raise `heap`, or switch to distributed mode.
 
@@ -104,7 +125,15 @@ docker compose up -d --build
 | Runner → each worker | `1099` and `50000` (set in the worker's `.env`) |
 | Each worker → runner | `60000` and up, one per worker (the `client-rmi-port` input) |
 
-**Encryption:** RMI traffic is unencrypted by default. To turn on SSL, create a keystore with JMeter's `bin/create-rmi-keystore.sh` and put it in `workers/keystore/` on every worker. Then pass it, base64-encoded, to `run` as a secret (`rmi-keystore`, `rmi-keystore-password`). SSL must be on everywhere or off everywhere.
+**RMI SSL is required.** A worker runs whatever test plan it's sent, and a plan can run any command, so SSL is what limits workers to your controller. Workers won't start without it, and `run` won't start a distributed test without it.
+
+1. Create a keystore with a real password: `keytool -genkeypair -alias rmi -keyalg RSA -keysize 2048 -validity 365 -dname CN=jmeter -keystore rmi_keystore.jks`.
+2. Put it in `workers/keystore/` on every worker (readable by the container's user: `chmod o+r`), and set `KEYSTORE_PASSWORD` in each worker's `.env`.
+3. Add two repo secrets: `JMETER_RMI_KEYSTORE` (the output of `base64 -w0 rmi_keystore.jks`) and `JMETER_RMI_KEYSTORE_PASSWORD`. The example workflow passes them to `run`.
+
+On a network you fully control, you can opt out with `ALLOW_INSECURE_RMI=1` in each worker's `.env` and `insecure-rmi: true` on `run`.
+
+Java RMI listens on every network interface, so also limit the ports in the firewall table above to the runner's and workers' addresses.
 
 ## Using this at work
 

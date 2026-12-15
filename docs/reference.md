@@ -29,7 +29,10 @@ Runs a `.jmx` plan, either locally on the runner or as the controller for distri
 | `extra-args` | | Extra JMeter arguments, one per line. |
 | `controller-host` | | Address workers send results back to. Default: the runner's `JMETER_CONTROLLER_HOST`, else its first IP. |
 | `client-rmi-port` | | First port workers connect back to. Default: the runner's `JMETER_CLIENT_RMI_PORT`, else `60000`. |
-| `rmi-keystore`, `rmi-keystore-password` | | RMI SSL for distributed mode: the keystore as base64, and its password (use secrets). |
+| `rmi-keystore`, `rmi-keystore-password` | | RMI SSL for distributed mode: the keystore as base64, and its password (use secrets). **Required in distributed mode** unless `insecure-rmi` is `true`. |
+| `rmi-keystore-file` | | Path to a keystore on the runner, instead of `rmi-keystore`. |
+| `insecure-rmi` | `false` | `true` runs distributed mode without RMI SSL. Then anyone who can reach the workers can run code on them, so only use it on a network you fully control. |
+| `hide-hosts` | `true` | Masks worker and runner addresses in the job log, and renames hostnames in the `.jtl` to `generator-1`, `generator-2`... `false` keeps the real ones. |
 
 Outputs: `jtl`, `log`, `results-dir`, `exit-code`, `mode` (`local`/`distributed`), `worker-count`, `workers`.
 

@@ -43,15 +43,23 @@ on:
         description: Notes for the history table (optional)
         default: ""
 
+# Two jobs, so the token that can push to the repo never reaches your runner: a test
+# plan can run any code, so the job that runs it only gets read access. A second job
+# on a GitHub-hosted runner builds the report and publishes it.
 permissions:
-  contents: write   # the report action pushes to the gh-pages branch
+  contents: read
 
 jobs:
   load-test:
     runs-on: [self-hosted, linux, "${{ inputs.runner }}"]
     timeout-minutes: 180
+    outputs:
+      worker-count: ${{ steps.jmeter.outputs.worker-count }}
+      runner-name: ${{ runner.name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false   # don't leave a token in .git/config for the plan to find
 
       - name: Run the test
         id: jmeter
@@ -64,18 +72,38 @@ jobs:
             threads=${{ inputs.threads }}
             rampup=${{ inputs.ramp_up }}
             duration=${{ inputs.duration }}
-          # Distributed mode with RMI SSL (optional): add these two repo secrets.
+          # Distributed mode needs RMI SSL: add these two repo secrets (see the README).
           rmi-keystore: ${{ secrets.JMETER_RMI_KEYSTORE }}
           rmi-keystore-password: ${{ secrets.JMETER_RMI_KEYSTORE_PASSWORD }}
+
+      - name: Keep raw results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: ${{ steps.jmeter.outputs.results-dir || 'jmeter-results' }}
+          retention-days: 30
+          if-no-files-found: ignore
+
+  report:
+    needs: load-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # pushes the report to the gh-pages branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: jmeter-results-${{ github.run_number }}
+          path: jmeter-results
 
       - name: Report and history
         uses: Bravo-Jorge/jmeter-action/report@v1
         with:
-          jtl: ${{ steps.jmeter.outputs.jtl }}
+          jtl: jmeter-results/results.jtl
           test-plan: ${{ inputs.test_plan }}
           environment: ${{ inputs.environment }}
           threads: ${{ inputs.threads }}
-          worker-count: ${{ steps.jmeter.outputs.worker-count }}
+          worker-count: ${{ needs.load-test.outputs.worker-count }}
           notes: ${{ inputs.notes }}
           max-error-pct: ${{ inputs.max_error_pct }}
           max-p95-ms: ${{ inputs.max_p95_ms }}
@@ -83,15 +111,13 @@ jobs:
             host=${{ inputs.host }}
             ramp-up=${{ inputs.ramp_up }}s
             duration=${{ inputs.duration }}s
-            runner=${{ runner.name }}
+            runner=${{ needs.load-test.outputs.runner-name }}
 
-      - name: Keep raw results
+      - name: Keep the report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: jmeter-results-${{ github.run_number }}
-          path: |
-            ${{ steps.jmeter.outputs.results-dir || 'jmeter-results' }}
-            jmeter-report
+          name: jmeter-report-${{ github.run_number }}
+          path: jmeter-report
           retention-days: 30
           if-no-files-found: ignore
