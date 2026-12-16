@@ -312,7 +312,7 @@ Each run gets its own page, and the history page shows every test and every run.
 
 **The header** has the test name, run number and a **Passed** or **Failed** badge. Below it: when it started, how long it ran, the peak number of users, the environment, branch and commit, who started it, a link to the Actions log, and the parameters you passed.
 
-**The verdict** comes next, if you set limits. A green **Passed its limits** banner lists the limits it was held to. A red **Failed its limits** banner lists exactly which limit broke and by how much, for example `p95 812 ms is above 500 ms`. With no limits set, there's no banner.
+**The verdict** comes next, if you set limits. A green **Passed its limits** banner lists the limits it was held to. A red **Failed its limits** banner lists exactly which limit broke and by how much, for example `p95 0.81 s is above 0.50 s`. With no limits set, there's no banner.
 
 **The headline numbers** compare this run with the previous run of the same test:
 
@@ -326,13 +326,13 @@ Each run gets its own page, and the history page shows every test and every run.
 
 A green ▼ or ▲ is better than last time; red is worse. "First run of this test" means there's nothing to compare yet. If you set a limit, its tile shows the limit too, and is highlighted when the run broke it.
 
-**The charts** show the run over time, in short windows:
+**The charts** show the run over time, in short windows. Response times are displayed in seconds with two decimal places:
 
 - **Response time:** p95 and average, with the p95 limit as a dashed line if you set one. A line that keeps rising means the system is slowing down under load.
 - **Throughput and errors:** requests and errors per second. Throughput should rise during ramp-up and then stay flat. If it stays flat while you add users and response time climbs, the system has hit its limit.
 - **Active threads:** how many users were running. Use it to line up the other charts with the ramp-up.
 
-**Requests** has one row per request name, **slowest p95 first**, plus an **All requests** row. Each row has its p95 with a bar, and **p95 change** against the same request in the previous run: ▲ slower, ▼ faster, "≈ same" for a change under 5% (or 5 ms), and "new" for a request that wasn't in the last run. Then come the number of samples and errors, requests per second, and response times in milliseconds: average, minimum, p50 (median), p90, p99 and maximum, and KB/s received. The top rows are where to start looking.
+**Requests** has one row per request name, **slowest p95 first**, plus an **All requests** row. Each row has its p95 with a bar, and **p95 change** against the same request in the previous run: ▲ slower, ▼ faster, "≈ same" for a change under 5% (or 5 ms), and "new" for a request that wasn't in the last run. Then come the number of samples and errors, requests per second, and response times in seconds: average, minimum, p50 (median), p90, p99 and maximum, each shown to two decimal places, and KB/s received. The top rows are where to start looking.
 
 **Errors** (only when there were errors) groups failures by response code and message, with the request where each one was first seen and its share of all errors. A failed assertion shows up here with its message, for example `Test failed: code expected to match /2\d\d/`. When the run failed, this table moves up above Requests.
 
