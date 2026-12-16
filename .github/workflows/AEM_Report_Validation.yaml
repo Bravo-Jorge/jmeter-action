@@ -1,0 +1,41 @@
+name: AEM Report Validation
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate-report:
+    runs-on: apm-windows
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Copy existing JTL into workspace
+        shell: powershell
+        env:
+          RESULT_SERVER: ${{ secrets.RESULT_SERVER }}
+        run: |
+          $src = "\\$($env:RESULT_SERVER)\AEM_LoadTests\PSG_AEM_LoadTest\JTLS\PSG_AEM_LoadTest_LT_3.jtl"
+          $dst = Join-Path $env:GITHUB_WORKSPACE "results.jtl"
+          if (-not (Test-Path -LiteralPath $src)) { throw "JTL not found: $src" }
+          Copy-Item -LiteralPath $src -Destination $dst -Force
+          Get-Item $dst | Format-List Name, Length
+
+      - name: Build JMeter report
+        uses: Bravo-Jorge/jmeter-action/report@main
+        with:
+          jtl: results.jtl
+          name: PSG_AEM_LoadTest
+          environment: LT
+          publish: "false"
+          fail-on-limits: "false"
+          report-dir: jmeter-report
+
+      - name: Upload report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PSG-AEM-Reporting-Validation
+          path: jmeter-report
+          if-no-files-found: error
