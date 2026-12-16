@@ -24,11 +24,16 @@ import re
 import shutil
 import sys
 from collections import Counter, defaultdict
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE / "assets"
 MAX_POINTS = 300  # timeline buckets per chart
+TRANSACTION_LABEL_PATTERNS = {
+    "PSG_AEM_LoadTest": re.compile(r"^[0-9]+_"),
+    "PCG_AEM_LoadTest": re.compile(r"^R[1-4]_"),
+}
 
 
 # --------------------------------------------------------------------------- stats
@@ -86,7 +91,8 @@ def read_jtl(path: Path) -> list[dict]:
     return rows
 
 
-def analyse(rows: list[dict]) -> dict:
+def analyse(rows: list[dict], test_name: str | None = None) -> dict:
+    transaction_pattern = TRANSACTION_LABEL_PATTERNS.get(test_name)
     start = min(r["_ts"] for r in rows)
     end = max(r["_ts"] + r["_el"] for r in rows)
     span_s = max((end - start) / 1000, 0.001)
@@ -123,12 +129,15 @@ def analyse(rows: list[dict]) -> dict:
             nbytes = int(r.get("bytes") or 0)
         except ValueError:
             nbytes = 0
-        by_label[label].append(el)
-        bytes_by_label[label] += nbytes
+        include_transaction = transaction_pattern is None or transaction_pattern.match(label) is not None
+        if include_transaction:
+            by_label[label].append(el)
+            bytes_by_label[label] += nbytes
         all_el.append(el)
         all_bytes += nbytes
         if not ok:
-            errs_by_label[label] += 1
+            if include_transaction:
+                errs_by_label[label] += 1
             all_errors += 1
             code = (r.get("responseCode") or "").strip() or "—"
             msg = (r.get("failureMessage") or r.get("responseMessage") or "").strip() or "(no message)"
@@ -211,8 +220,9 @@ def esc(v) -> str:
     return html.escape(str(v), quote=True)
 
 
-def fmt_ms(v: float) -> str:
-    return f"{v / 1000:.2f} s" if v >= 10000 else f"{v:,.0f} ms"
+def fmt_seconds(v: float) -> str:
+    """Format a millisecond response time as seconds with decimal half-up rounding."""
+    return f"{(Decimal(str(v)) / Decimal(1000)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP):,.2f}"
 
 
 def fmt_num(v: float, digits: int = 0) -> str:
@@ -262,9 +272,9 @@ const t0 = T.t[0];
 const clock = (ms) => new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
 const elapsed = (ms) => { const s = Math.round((ms - t0) / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
 const xf = (v, i, short) => short ? elapsed(v) : clock(v) + "  (+" + elapsed(v) + ")";
-const ms = (v) => Math.round(v).toLocaleString() + " ms";
+const seconds = (v) => (Math.round(v / 10) / 100).toFixed(2) + " s";
 Charts.lineChart(document.getElementById("c-rt"), {
-  x: T.t, xFormat: xf, yFormat: ms, tableHeader: "Time", label: "Response time over the run", height: 280,
+  x: T.t, xFormat: xf, yFormat: seconds, yTick: seconds, tableHeader: "Time", label: "Response time over the run", height: 280,
   refLines: [{name: "p95 limit", value: L.max_p95_ms}],
   series: [{name: "p95", color: "var(--series-1)", values: T.p95}, {name: "Average", color: "var(--series-2)", values: T.avg}],
 });
@@ -294,7 +304,7 @@ const lastN = document.getElementById("lastn");
 const day = (ms) => new Date(ms).toLocaleDateString([], {month: "short", day: "numeric"});
 const stamp = (ms) => new Date(ms).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
 const badge = (r) => `<span class="badge ${r.status}"${r.failures && r.failures.length ? ` title="${Charts.escapeHtml(r.failures.join("; "))}"` : ""}>${r.status === "pass" ? "Passed" : "Failed"}</span>`;
-const msf = (v) => Math.round(v).toLocaleString() + " ms";
+const seconds = (v) => (Math.round(v / 10) / 100).toFixed(2) + " s";
 const rpsf = (v) => Charts.compact(v) + " req/s";
 const pctf = (v) => v.toFixed(2) + " %";
 
@@ -330,8 +340,8 @@ function renderCards() {
         <span class="tc-name">${Charts.escapeHtml(p)}</span>${badge(cur)}</div>
       <div class="tc-meta">Run #${Charts.escapeHtml(cur.run_number)} · ${Charts.escapeHtml(ago(cur.started_ms))} · ${mine.length} run${mine.length === 1 ? "" : "s"}</div>
       <div class="tc-stats">
-        <div><div class="k">p95</div><div class="v">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf, true)}</div>
-        <div><div class="k">Average</div><div class="v">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf, true)}</div>
+        <div><div class="k">p95</div><div class="v">${seconds(cur.p95_ms)}</div>${delta(cur, prev, "p95_ms", true, seconds, true)}</div>
+        <div><div class="k">Average</div><div class="v">${seconds(cur.avg_ms)}</div>${delta(cur, prev, "avg_ms", true, seconds, true)}</div>
         <div><div class="k">Throughput</div><div class="v">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, rpsf, true)}</div>
         <div><div class="k">Errors</div><div class="v">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts", true)}</div>
       </div>
@@ -365,8 +375,8 @@ function render() {
     tiles.innerHTML = `
       <div class="tile"><div class="label">Latest run of ${Charts.escapeHtml(testOf(cur))}</div><div class="value">#${Charts.escapeHtml(cur.run_number)}</div>
         <div class="delta">${badge(cur)} ${Charts.escapeHtml(stamp(cur.started_ms))}</div></div>
-      <div class="tile"><div class="label">p95 response time</div><div class="value">${Math.round(cur.p95_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "p95_ms", true, msf)}</div>
-      <div class="tile"><div class="label">Average response time</div><div class="value">${Math.round(cur.avg_ms).toLocaleString()}<small>ms</small></div>${delta(cur, prev, "avg_ms", true, msf)}</div>
+      <div class="tile"><div class="label">p95 response time</div><div class="value">${seconds(cur.p95_ms)}</div>${delta(cur, prev, "p95_ms", true, seconds)}</div>
+      <div class="tile"><div class="label">Average response time</div><div class="value">${seconds(cur.avg_ms)}</div>${delta(cur, prev, "avg_ms", true, seconds)}</div>
       <div class="tile"><div class="label">Throughput</div><div class="value">${Charts.compact(cur.throughput)}<small>req/s</small></div>${delta(cur, prev, "throughput", false, rpsf)}</div>
       <div class="tile"><div class="label">Error rate</div><div class="value">${cur.error_pct.toFixed(2)}<small>%</small></div>${delta(cur, prev, "error_pct", true, (v) => v.toFixed(2) + " pts")}</div>`;
   }
@@ -390,9 +400,9 @@ function render() {
   }));
   const common = {x, xFormat: xf, markers: list.length <= 60, onClick: open, tableHeader: "Run", failed, connectGaps: !single};
   Charts.lineChart(document.getElementById("h-p95"), {...common, label: "p95 response time by run",
-    yFormat: msf, refLines: single ? [{name: "Limit", value: latest.max_p95_ms}] : [], series: seriesFor("p95_ms")});
+    yFormat: seconds, yTick: seconds, refLines: single ? [{name: "Limit", value: latest.max_p95_ms}] : [], series: seriesFor("p95_ms")});
   Charts.lineChart(document.getElementById("h-avg"), {...common, label: "Average response time by run",
-    yFormat: msf, series: seriesFor("avg_ms")});
+    yFormat: seconds, yTick: seconds, series: seriesFor("avg_ms")});
   Charts.lineChart(document.getElementById("h-tp"), {...common, label: "Throughput by run",
     yFormat: rpsf, series: seriesFor("throughput")});
   Charts.lineChart(document.getElementById("h-err"), {...common, label: "Error rate by run",
@@ -410,8 +420,8 @@ function render() {
       <td>${Math.round(r.duration_s).toLocaleString()} s</td>
       <td>${r.samples.toLocaleString()}</td>
       <td>${Charts.compact(r.throughput)}</td>
-      <td>${Math.round(r.avg_ms).toLocaleString()}</td>
-      <td>${Math.round(r.p95_ms).toLocaleString()}</td>
+      <td>${seconds(r.avg_ms)}</td>
+      <td>${seconds(r.p95_ms)}</td>
       <td class="err-cell ${r.error_pct > 0 ? "has-errors" : ""}">${r.error_pct.toFixed(2)}%</td>
       <td class="left">${r.commit_url ? `<a href="${Charts.escapeHtml(r.commit_url)}"><code>${Charts.escapeHtml(r.sha.slice(0, 7))}</code></a>` : "—"}</td>
       <td class="left">${Charts.escapeHtml(r.actor || "—")}</td>
@@ -441,13 +451,13 @@ def stat_cells(s: dict) -> str:
         f'<td>{fmt_num(s["samples"])}</td>'
         f'<td class="{err_cls}">{s["error_pct"]:.2f}%</td>'
         f'<td>{fmt_num(s["throughput"], 2)}</td>'
-        f'<td>{fmt_num(s["avg_ms"])}</td>'
-        f'<td>{fmt_num(s["min_ms"])}</td>'
-        f'<td>{fmt_num(s["p50_ms"])}</td>'
-        f'<td>{fmt_num(s["p90_ms"])}</td>'
-        f'<td>{fmt_num(s["p95_ms"])}</td>'
-        f'<td>{fmt_num(s["p99_ms"])}</td>'
-        f'<td>{fmt_num(s["max_ms"])}</td>'
+        f'<td>{fmt_seconds(s["avg_ms"])}</td>'
+        f'<td>{fmt_seconds(s["min_ms"])}</td>'
+        f'<td>{fmt_seconds(s["p50_ms"])}</td>'
+        f'<td>{fmt_seconds(s["p90_ms"])}</td>'
+        f'<td>{fmt_seconds(s["p95_ms"])}</td>'
+        f'<td>{fmt_seconds(s["p99_ms"])}</td>'
+        f'<td>{fmt_seconds(s["max_ms"])}</td>'
         f'<td>{fmt_num(s["received_kbps"], 1)}</td>'
     )
 
@@ -468,7 +478,7 @@ def p95_change(cur: float, before: float | None) -> str:
     pct = f" ({d / before * 100:+.0f}%)" if before else ""
     cls = "worse" if d > 0 else "better"
     arrow = "▲" if d > 0 else "▼"
-    return f'<span class="delta {cls}">{arrow} {abs(d):,.0f} ms{pct}</span>'
+    return f'<span class="delta {cls}">{arrow} {fmt_seconds(abs(d))} s{pct}</span>'
 
 
 def request_rows(stats: list, total: dict, prev_labels: dict | None) -> str:
@@ -477,7 +487,7 @@ def request_rows(stats: list, total: dict, prev_labels: dict | None) -> str:
     out = []
     for s in sorted(stats, key=lambda s: (-s["p95_ms"], s["label"])):
         width = max(2, round(s["p95_ms"] / top * 100))
-        bar = f'<div class="bar"><span class="track"><i style="width:{width}%"></i></span>{fmt_num(s["p95_ms"])}</div>'
+        bar = f'<div class="bar"><span class="track"><i style="width:{width}%"></i></span>{fmt_seconds(s["p95_ms"])}</div>'
         change = ""
         if prev_labels is not None:
             change = f'<td>{p95_change(s["p95_ms"], prev_labels.get(s["label"]))}</td>'
@@ -486,9 +496,9 @@ def request_rows(stats: list, total: dict, prev_labels: dict | None) -> str:
             f'<tr><td class="left">{esc(s["label"])}</td>'
             f'<td class="bar-cell">{bar}</td>{change}'
             f'<td>{fmt_num(s["samples"])}</td><td class="{err_cls}">{s["error_pct"]:.2f}%</td>'
-            f'<td>{fmt_num(s["throughput"], 2)}</td><td>{fmt_num(s["avg_ms"])}</td><td>{fmt_num(s["min_ms"])}</td>'
-            f'<td>{fmt_num(s["p50_ms"])}</td><td>{fmt_num(s["p90_ms"])}</td><td>{fmt_num(s["p99_ms"])}</td>'
-            f'<td>{fmt_num(s["max_ms"])}</td><td>{fmt_num(s["received_kbps"], 1)}</td></tr>'
+            f'<td>{fmt_num(s["throughput"], 2)}</td><td>{fmt_seconds(s["avg_ms"])}</td><td>{fmt_seconds(s["min_ms"])}</td>'
+            f'<td>{fmt_seconds(s["p50_ms"])}</td><td>{fmt_seconds(s["p90_ms"])}</td><td>{fmt_seconds(s["p99_ms"])}</td>'
+            f'<td>{fmt_seconds(s["max_ms"])}</td><td>{fmt_num(s["received_kbps"], 1)}</td></tr>'
         )
     t = total
     change = ""
@@ -496,11 +506,11 @@ def request_rows(stats: list, total: dict, prev_labels: dict | None) -> str:
         change = f'<td>{p95_change(t["p95_ms"], prev_labels.get("__total__"))}</td>'
     err_cls = "err-cell has-errors" if t["errors"] else "err-cell"
     out.append(
-        f'<tr class="total"><td class="left">All requests</td><td>{fmt_num(t["p95_ms"])}</td>{change}'
+        f'<tr class="total"><td class="left">All requests</td><td>{fmt_seconds(t["p95_ms"])}</td>{change}'
         f'<td>{fmt_num(t["samples"])}</td><td class="{err_cls}">{t["error_pct"]:.2f}%</td>'
-        f'<td>{fmt_num(t["throughput"], 2)}</td><td>{fmt_num(t["avg_ms"])}</td><td>{fmt_num(t["min_ms"])}</td>'
-        f'<td>{fmt_num(t["p50_ms"])}</td><td>{fmt_num(t["p90_ms"])}</td><td>{fmt_num(t["p99_ms"])}</td>'
-        f'<td>{fmt_num(t["max_ms"])}</td><td>{fmt_num(t["received_kbps"], 1)}</td></tr>'
+        f'<td>{fmt_num(t["throughput"], 2)}</td><td>{fmt_seconds(t["avg_ms"])}</td><td>{fmt_seconds(t["min_ms"])}</td>'
+        f'<td>{fmt_seconds(t["p50_ms"])}</td><td>{fmt_seconds(t["p90_ms"])}</td><td>{fmt_seconds(t["p99_ms"])}</td>'
+        f'<td>{fmt_seconds(t["max_ms"])}</td><td>{fmt_num(t["received_kbps"], 1)}</td></tr>'
     )
     return "".join(out)
 
@@ -547,7 +557,7 @@ def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict 
     # The verdict first: did it pass, and if not, exactly which limit it broke.
     limits = []
     if max_p95 is not None:
-        limits.append(f"p95 under {max_p95:g} ms")
+        limits.append(f"p95 under {fmt_seconds(max_p95)} s")
     if max_err is not None:
         limits.append(f"errors under {max_err:g}%")
     if failed:
@@ -590,8 +600,8 @@ def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict 
   <h2>Load generators</h2>
   <p class="sub">How the load was split across the {len(a["generators"])} JMeter workers. One worker with much higher response times or errors than the rest usually means that worker was overloaded, not the system under test.</p>
   <div class="table-wrap"><table>
-    <thead><tr><th class="left">Worker</th><th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg</th><th>Min</th>
-      <th>p50</th><th>p90</th><th>p95</th><th>p99</th><th>Max</th><th>KB/s in</th></tr></thead>
+    <thead><tr><th class="left">Worker</th><th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg (s)</th><th>Min (s)</th>
+      <th>p50 (s)</th><th>p90 (s)</th><th>p95 (s)</th><th>p99 (s)</th><th>Max (s)</th><th>KB/s in</th></tr></thead>
     <tbody>{label_rows(a["generators"], t, "All generators")}</tbody>
   </table></div>
 </section>"""
@@ -599,7 +609,7 @@ def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict 
     change_head = f'<th>p95 vs run #{esc(previous["run_number"])}</th>' if prev_labels is not None and previous else ""
     if prev_labels is not None and not previous:
         change_head = "<th>p95 change</th>"
-    req_sub = "Every sampler in the plan, slowest p95 first. Times in milliseconds."
+    req_sub = "Every sampler in the plan, slowest p95 first. Response times in seconds."
     if prev_labels is not None:
         req_sub += " Changes under 5% (or 5 ms) count as the same."
 
@@ -617,12 +627,12 @@ def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict 
 </header>
 {verdict}
 <div class="tiles">
-  {stat_tile("p95 response time", fmt_num(t["p95_ms"]), "ms", vs("p95_ms", True, lambda v: f"{v:,.0f} ms"),
-             f"Limit {max_p95:g} ms" if max_p95 is not None else "", p95_breach)}
+  {stat_tile("p95 response time", fmt_seconds(t["p95_ms"]), "s", vs("p95_ms", True, lambda v: f"{fmt_seconds(v)} s"),
+             f"Limit {fmt_seconds(max_p95)} s" if max_p95 is not None else "", p95_breach)}
   {stat_tile("Error rate", f'{t["error_pct"]:.2f}', "%", vs("error_pct", True, lambda v: f"{v:.2f} pts"),
              f"Limit {max_err:g}%" if max_err is not None else "", err_breach)}
   {stat_tile("Throughput", fmt_num(t["throughput"], 1), "req/s", vs("throughput", False, lambda v: f"{v:,.1f} req/s"))}
-  {stat_tile("Average response time", fmt_num(t["avg_ms"]), "ms", vs("avg_ms", True, lambda v: f"{v:,.0f} ms"))}
+  {stat_tile("Average response time", fmt_seconds(t["avg_ms"]), "s", vs("avg_ms", True, lambda v: f"{fmt_seconds(v)} s"))}
   {stat_tile("Requests", fmt_num(t["samples"]), "", f'{fmt_num(t["errors"])} failed')}
 </div>
 
@@ -637,8 +647,8 @@ def build_run_page(run: dict, a: dict, previous: dict | None, prev_labels: dict 
   <h2>Requests</h2>
   <p class="sub">{req_sub}</p>
   <div class="table-wrap"><table>
-    <thead><tr><th class="left">Request</th><th>p95</th>{change_head}<th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg</th><th>Min</th>
-      <th>p50</th><th>p90</th><th>p99</th><th>Max</th><th>KB/s in</th></tr></thead>
+    <thead><tr><th class="left">Request</th><th>p95 (s)</th>{change_head}<th>Samples</th><th>Errors</th><th>Req/s</th><th>Avg (s)</th><th>Min (s)</th>
+      <th>p50 (s)</th><th>p90 (s)</th><th>p99 (s)</th><th>Max (s)</th><th>KB/s in</th></tr></thead>
     <tbody>{request_rows(a["labels"], t, prev_labels)}</tbody>
   </table></div>
 </section>
@@ -711,8 +721,8 @@ def build_history_page(runs: list[dict], title: str, start_url: str | None) -> s
 <div class="tiles" id="tiles"></div>
 
 <div class="grid-2 trends">
-  <section class="card"><h2>p95 response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-p95"></div></section>
-  <section class="card"><h2>Average response time</h2><p class="sub">Milliseconds, lower is better</p><div id="h-avg"></div></section>
+  <section class="card"><h2>p95 response time</h2><p class="sub">Seconds, lower is better</p><div id="h-p95"></div></section>
+  <section class="card"><h2>Average response time</h2><p class="sub">Seconds, lower is better</p><div id="h-avg"></div></section>
   <section class="card"><h2>Throughput</h2><p class="sub">Requests per second, higher is better</p><div id="h-tp"></div></section>
   <section class="card"><h2>Error rate</h2><p class="sub">Share of failed requests, lower is better</p><div id="h-err"></div></section>
 </div>
@@ -722,7 +732,7 @@ def build_history_page(runs: list[dict], title: str, start_url: str | None) -> s
   <p class="sub" id="table-count"></p>
   <div class="table-wrap"><table>
     <thead><tr><th class="left">Run</th><th class="left">Started</th><th class="left">Test</th><th class="left">Environment</th>
-      <th class="left">Result</th><th>Threads</th><th>Duration</th><th>Samples</th><th>Req/s</th><th>Avg ms</th><th>p95 ms</th>
+      <th class="left">Result</th><th>Threads</th><th>Duration</th><th>Samples</th><th>Req/s</th><th>Avg (s)</th><th>p95 (s)</th>
       <th>Errors</th><th class="left">Commit</th><th class="left">By</th><th class="left">Notes</th></tr></thead>
     <tbody id="runs"></tbody>
   </table></div>
@@ -756,9 +766,9 @@ def main() -> int:
     if not RUN_ID.fullmatch(args.run_id):
         p.error(f"--run-id {args.run_id!r}: use 1-128 letters, digits, '.', '_' or '-', starting with a letter or digit")
 
-    a = analyse(read_jtl(args.jtl))
-    t = a["total"]
     name = args.name or (Path(args.plan).stem if args.plan else "load-test")
+    a = analyse(read_jtl(args.jtl), name)
+    t = a["total"]
 
     server = env("GITHUB_SERVER_URL", "https://github.com")
     repo = env("GITHUB_REPOSITORY", "")
@@ -767,7 +777,7 @@ def main() -> int:
     if args.max_error_pct is not None and t["error_pct"] > args.max_error_pct:
         failures.append(f"error rate {t['error_pct']:.2f}% is above {args.max_error_pct:g}%")
     if args.max_p95_ms is not None and t["p95_ms"] > args.max_p95_ms:
-        failures.append(f"p95 {t['p95_ms']:.0f} ms is above {args.max_p95_ms:g} ms")
+        failures.append(f"p95 {fmt_seconds(t['p95_ms'])} s is above {fmt_seconds(args.max_p95_ms)} s")
 
     run = {
         "run_id": args.run_id,
@@ -831,7 +841,7 @@ def main() -> int:
     (site / "index.html").write_text(build_history_page(history, args.title, start_url), encoding="utf-8")
 
     print(f"{name} run #{run['run_number']}: {t['samples']:,} samples, {t['throughput']:.1f} req/s, "
-          f"p95 {t['p95_ms']:.0f} ms, errors {t['error_pct']:.2f}% -> {run['status'].upper()}")
+          f"p95 {fmt_seconds(t['p95_ms'])} s, errors {t['error_pct']:.2f}% -> {run['status'].upper()}")
     for f in failures:
         print(f"  FAIL: {f}")
 
@@ -844,9 +854,9 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write(f"### {name} · run #{run['run_number']} · {'✅ Passed' if not failures else '❌ Failed'}\n\n")
-            fh.write("| Samples | Req/s | Avg | p95 | p99 | Errors |\n|---:|---:|---:|---:|---:|---:|\n")
-            fh.write(f"| {t['samples']:,} | {t['throughput']:.1f} | {t['avg_ms']:.0f} ms | {t['p95_ms']:.0f} ms | "
-                     f"{t['p99_ms']:.0f} ms | {t['error_pct']:.2f}% |\n\n")
+            fh.write("| Samples | Req/s | Avg (s) | p95 (s) | p99 (s) | Errors |\n|---:|---:|---:|---:|---:|---:|\n")
+            fh.write(f"| {t['samples']:,} | {t['throughput']:.1f} | {fmt_seconds(t['avg_ms'])} | "
+                     f"{fmt_seconds(t['p95_ms'])} | {fmt_seconds(t['p99_ms'])} | {t['error_pct']:.2f}% |\n\n")
             for f in failures:
                 fh.write(f"- ❌ {f}\n")
     return 0

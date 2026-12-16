@@ -91,6 +91,67 @@ class Analyse(unittest.TestCase):
             a = br.analyse(br.read_jtl(jtl))
         self.assertEqual(a["total"]["samples"], 2)
 
+    def test_psg_transaction_filter_keeps_overall_totals(self):
+        with tempfile.TemporaryDirectory() as d:
+            jtl = Path(d, "r.jtl")
+            write_jtl(jtl, [
+                row(1_000_000, 100, label="123_checkout"),
+                row(1_000_100, 300, label="4_login", ok=False),
+                row(1_000_200, 2000, label="GET /health", ok=False),
+                row(1_000_300, 4000, label="R1_not_a_transaction"),
+            ])
+            a = br.analyse(br.read_jtl(jtl), "PSG_AEM_LoadTest")
+        self.assertEqual([s["label"] for s in a["labels"]], ["123_checkout", "4_login"])
+        self.assertEqual(a["labels"][1]["errors"], 1)
+        self.assertEqual(a["total"]["samples"], 4)
+        self.assertEqual(a["total"]["errors"], 2)
+        self.assertEqual(a["total"]["error_pct"], 50.0)
+        self.assertEqual(a["total"]["p95_ms"], 4000)
+        self.assertEqual(a["total"]["avg_ms"], 1600)
+        self.assertEqual(a["timeline"]["avg"], [1600])
+        self.assertEqual(a["timeline"]["p95"], [4000])
+        self.assertEqual(a["timeline"]["rps"], [8.0])
+        self.assertEqual(a["timeline"]["eps"], [4.0])
+        request_table = br.request_rows(a["labels"], a["total"], None)
+        self.assertIn("123_checkout", request_table)
+        self.assertIn("4_login", request_table)
+        self.assertNotIn("GET /health", request_table)
+        self.assertNotIn("R1_not_a_transaction", request_table)
+        self.assertIn("All requests", request_table)
+
+    def test_pcg_transaction_filter_only_includes_r1_through_r4_labels(self):
+        with tempfile.TemporaryDirectory() as d:
+            jtl = Path(d, "r.jtl")
+            write_jtl(jtl, [
+                row(1_000_000, 100, label="R1_login"),
+                row(1_000_100, 200, label="R4_checkout", ok=False),
+                row(1_000_200, 300, label="R0_setup"),
+                row(1_000_300, 400, label="R5_cleanup"),
+                row(1_000_400, 500, label="GET /health", ok=False),
+                row(1_000_500, 600, label="R2not_prefixed"),
+            ])
+            a = br.analyse(br.read_jtl(jtl), "PCG_AEM_LoadTest")
+        self.assertEqual([s["label"] for s in a["labels"]], ["R1_login", "R4_checkout"])
+        self.assertEqual([s["samples"] for s in a["labels"]], [1, 1])
+        self.assertEqual([s["errors"] for s in a["labels"]], [0, 1])
+        self.assertEqual(a["total"]["samples"], 6)
+        self.assertEqual(a["total"]["errors"], 2)
+        self.assertAlmostEqual(a["total"]["error_pct"], 33.333)
+        self.assertEqual(a["total"]["avg_ms"], 350)
+        self.assertEqual(a["total"]["p95_ms"], 600)
+        self.assertEqual(a["timeline"]["avg"], [350])
+        self.assertEqual(a["timeline"]["p95"], [600])
+        request_table = br.request_rows(a["labels"], a["total"], None)
+        self.assertNotIn("GET /health", request_table)
+        self.assertNotIn("R0_setup", request_table)
+        self.assertNotIn("R5_cleanup", request_table)
+
+    def test_response_time_display_converts_and_rounds_to_two_decimals(self):
+        self.assertEqual(br.fmt_seconds(1250), "1.25")
+        self.assertEqual(br.fmt_seconds(1255), "1.26")
+        self.assertEqual(br.fmt_seconds(1256), "1.26")
+        self.assertEqual(br.fmt_seconds(5), "0.01")
+
 
 class BuildSite(unittest.TestCase):
     def run_build(self, site, jtl, run_id, *extra, env=None):
@@ -133,12 +194,19 @@ class BuildSite(unittest.TestCase):
             p = self.run_build(site, jtl, "2-1", "--max-p95-ms", "150")
             self.assertEqual(p.returncode, 0, p.stderr)
             page = Path(site, "runs", "2-1", "index.html").read_text()
+            history_page = Path(site, "index.html").read_text()
             hist = json.loads(Path(site, "history.json").read_text())
         self.assertIn("Failed its limits", page)
-        self.assertIn("p95 200 ms is above 150 ms", page)
+        self.assertIn("p95 0.20 s is above 0.15 s", page)
         self.assertIn("p95 vs run #0", page)
-        self.assertIn("▲ 100 ms (+100%)", page)  # GET /a against the previous run
+        self.assertIn("▲ 0.10 s (+100%)", page)  # GET /a against the previous run
         self.assertIn('<span class="delta flat">new</span>', page)  # GET /b wasn't in it
+        self.assertIn("Every sampler in the plan, slowest p95 first. Response times in seconds.", page)
+        self.assertIn("<th>Avg (s)</th>", page)
+        self.assertIn("yFormat: seconds", page)
+        self.assertIn("<th>Avg (s)</th>", history_page)
+        self.assertIn("seconds(r.avg_ms)", history_page)
+        self.assertIn("yFormat: seconds", history_page)
         self.assertEqual(hist[-1]["max_p95_ms"], 150)
 
     def test_runs_are_compared_only_within_their_environment(self):
@@ -151,8 +219,54 @@ class BuildSite(unittest.TestCase):
                 p = self.run_build(site, jtl, rid, "--environment", environment)
                 self.assertEqual(p.returncode, 0, p.stderr)
                 pages[rid] = Path(site, "runs", rid, "index.html").read_text()
-        self.assertNotIn("▲ 100 ms (+100%)", pages["2-1"])  # production isn't compared with staging
-        self.assertIn("▲ 100 ms (+100%)", pages["3-1"])     # staging is compared with the earlier staging run
+        self.assertNotIn("▲ 0.10 s (+100%)", pages["2-1"])  # production isn't compared with staging
+        self.assertIn("▲ 0.10 s (+100%)", pages["3-1"])     # staging is compared with the earlier staging run
+
+    def test_report_filters_transactions_but_preserves_full_jtl_totals(self):
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            write_jtl(jtl, [
+                row(1_000_000, 100, label="123_transaction"),
+                row(1_000_100, 2000, label="GET /health", ok=False),
+            ])
+            p = self.run_build(site, jtl, "1-1", "--name", "PSG_AEM_LoadTest", "--max-p95-ms", "150")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            summary = json.loads(Path(site, "runs", "1-1", "summary.json").read_text(encoding="utf-8"))
+            page = Path(site, "runs", "1-1", "index.html").read_text(encoding="utf-8")
+        self.assertEqual(summary["samples"], 2)
+        self.assertEqual(summary["error_pct"], 50.0)
+        self.assertEqual(summary["analysis"]["total"]["errors"], 1)
+        self.assertEqual(summary["analysis"]["total"]["p95_ms"], 2000)
+        self.assertEqual(summary["p95_ms"], 2000)
+        self.assertEqual(summary["avg_ms"], 1050)
+        self.assertEqual(summary["status"], "fail")
+        self.assertEqual([s["label"] for s in summary["analysis"]["labels"]], ["123_transaction"])
+        requests_section = page.split("<h2>Requests</h2>", 1)[1].split("</section>", 1)[0]
+        self.assertIn("123_transaction", requests_section)
+        self.assertIn("Every sampler in the plan, slowest p95 first. Response times in seconds.", requests_section)
+        self.assertNotIn("GET /health", requests_section)
+        self.assertIn('<td class="left">GET /health</td>', page)  # overall error details remain
+        self.assertIn('<tr class="total"><td class="left">All requests</td><td>2.00</td>', requests_section)
+
+    def test_no_matching_transactions_still_uses_full_jtl_stats(self):
+        with tempfile.TemporaryDirectory() as d:
+            site, jtl = Path(d, "site"), Path(d, "r.jtl")
+            write_jtl(jtl, [
+                row(1_000_000, 2000, label="GET /health", ok=False),
+                row(1_000_100, 3000, label="R5_not_a_transaction"),
+            ])
+            p = self.run_build(site, jtl, "1-1", "--name", "PCG_AEM_LoadTest", "--max-p95-ms", "1")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            summary = json.loads(Path(site, "runs", "1-1", "summary.json").read_text(encoding="utf-8"))
+            page = Path(site, "runs", "1-1", "index.html").read_text(encoding="utf-8")
+        self.assertEqual(summary["samples"], 2)
+        self.assertEqual(summary["error_pct"], 50.0)
+        self.assertEqual(summary["analysis"]["total"]["samples"], 2)
+        self.assertEqual(summary["analysis"]["total"]["avg_ms"], 2500)
+        self.assertEqual(summary["analysis"]["total"]["p95_ms"], 3000)
+        self.assertEqual(summary["p95_ms"], 3000)
+        self.assertEqual(summary["status"], "fail")
+        self.assertIn("Every sampler in the plan, slowest p95 first. Response times in seconds.", page)
 
     def test_bad_run_ids_are_refused(self):
         with tempfile.TemporaryDirectory() as d:
